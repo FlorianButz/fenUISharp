@@ -283,7 +283,8 @@ namespace FenUISharp
 
         public void Dispose()
         {
-
+            if (_trayIconData.hWnd != IntPtr.Zero)
+                Win32APIs.Shell_NotifyIconA((uint)NIF.NIM_DELETE, ref _trayIconData);
         }
 
         public void DisposeParent()

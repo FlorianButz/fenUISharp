@@ -227,8 +227,6 @@ namespace FenUISharp.Objects
             {
                 if (LockInvalidation) return;
 
-                // GPU will handle resource cleanup asynchronously - no need to block
-                // The old content will be discarded when the GPU gets around to it
                 _cachedSnapshot?.Dispose();
                 _cachedSurface?.Dispose();
 

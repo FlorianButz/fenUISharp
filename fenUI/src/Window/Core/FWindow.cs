@@ -311,6 +311,8 @@ namespace FenUISharp
                 typeof(IDropTarget)
             );
 
+            DragDropRegistration.Initialize();
+
             // Register the window for drag-drop
             FLogger.Log<FWindow>($"Registering DragDrop for window {hWnd} using drop target {pDropTarget}");
             int hr = DragDropRegistration.RegisterDragDrop(hWnd, pDropTarget);
@@ -326,10 +328,7 @@ namespace FenUISharp
             => Win32APIs.SetForegroundWindow(hWnd);
 
         internal void CallUpdate() => Update();
-        protected virtual void Update()
-        {
-
-        }
+        protected virtual void Update() { }
 
         public virtual bool IsAreaClickable(Vector2 mousePosition)
             => true;
@@ -339,54 +338,35 @@ namespace FenUISharp
             if (_disposingOrDisposed) return;
             FContext.isDisposingWindow = true;
 
-            // Make window invisible right away to fake a faster close
-            Properties.IsWindowVisible = false;
-
             // Set disposed flag
             _disposingOrDisposed = true;
 
-            // Break thread
-            Loop?.InterruptThread();
+            // Make window invisible right away to fake a faster close
+            //Properties.IsWindowVisible = false;
             
-            // Disposing all components
             FLogger.Log<FWindow>($"Early cleanup of window components...");
             EarlyCleanUp();
 
-            // Callback
             Callbacks.OnWindowDestroy?.Invoke();
 
-            // Dispose per-window resources immediately
-            FLogger.Log<FWindow>($"Disposing WindowRenderResources directly...");
-            RenderResources?.Dispose();
-            RenderResources = null!;
-
-            // Revoke DragDrop BEFORE destroying the window
             FLogger.Log<FWindow>($"Revoking DragDrop for window {hWnd}...");
             try { DragDropRegistration.RevokeDragDrop(hWnd); } catch { }
 
-            // Clear callbacks delegate references so nothing keeps UI objects alive
             Callbacks?.Dispose();
             Callbacks = null!;
-
-            // Drain dispatcher queues to release captured references
             LogicDispatcher?.Dispose();
             WindowDispatcher?.Dispose();
-
-            // Reset the disposing flag so subsequent windows don't skip cleanup
             FContext.isDisposingWindow = false;
 
-            // Destroy the Win32 window directly.
             FLogger.Log<FWindow>($"Destroying window {hWnd}...");
             Win32APIs.DestroyWindow(hWnd);
 
-            // After DestroyWindow, WM_NCDESTROY has freed the GCHandle and
-            // set _isRunning = false. Ensure userdata is zeroed as a safety measure.
             Win32APIs.SetWindowLongPtr(hWnd, -21, IntPtr.Zero);
 
-            // Force _isRunning to false as a safety net
-            _isRunning = false;
+            Win32APIs.DestroyWindow(hWnd);
+            if (gch.IsAllocated) gch.Free();
 
-            // Remove this window from the active instances
+            _isRunning = false;
             FenUI.activeInstances.Remove(this);
         }
 
@@ -396,6 +376,10 @@ namespace FenUISharp
             // maybe need references to window keyboard input, a valid FContext etc...
             FLogger.Log<FWindow>($"Disposing surface...");
             Surface?.Dispose();
+
+            FLogger.Log<FWindow>($"Disposing WindowRenderResources directly...");
+            RenderResources?.Dispose();
+            RenderResources = null!;
 
             // Removing parent
             FLogger.Log<FWindow>($"Disposing parent window...");
@@ -444,6 +428,8 @@ namespace FenUISharp
 
             LogicDispatcher?.Dispose();
             WindowDispatcher?.Dispose();
+
+            GC.Collect();
         }
 
         protected virtual void SetTargetRefreshrateToMonitorRefreshrate()

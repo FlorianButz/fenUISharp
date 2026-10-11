@@ -96,6 +96,7 @@ namespace FenUISharp.Objects
         public UIObject(Func<Vector2>? position = null, Func<Vector2>? size = null)
         {
             if (!FContext.IsValidContext()) throw new Exception("Invalid FenUISharp window context.");
+            FResourceCounter.uiObjectCount++;
             _themeManager = FContext.GetCurrentWindow().WindowThemeManager;
             _themeManager.ThemeChanged += OnThemeChanged;
 
@@ -225,7 +226,11 @@ namespace FenUISharp.Objects
         {
             if (IsDisposed) return;
             
-            if (Parent != null) Parent.Children.Remove(this);
+            if (Parent != null)
+            {
+                Parent.Children.Remove(this);
+                Parent.Invalidate(Invalidation.All);    
+            } 
 
             // Make sure to automatically parent to the root view pane if parent is cleared. A UIObject should NEVER not have a parent (except the root)
             if (parent == null)
@@ -248,6 +253,7 @@ namespace FenUISharp.Objects
         {
             if (Parent != null)
             {
+                Parent.Invalidate(Invalidation.All);
                 Parent.Children.Remove(this);
                 Compositor.InvalidateChildrenCaches();
             }
@@ -633,41 +639,49 @@ namespace FenUISharp.Objects
                 return;
             }
 
-            if (_themeManager != null)
-                _themeManager.ThemeChanged -= OnThemeChanged;
-            _themeManager = null;
+            try
+            {
+                if (_themeManager != null)
+                    _themeManager.ThemeChanged -= OnThemeChanged;
+                _themeManager = null;
 
-            OnObjectDisposed?.Invoke();
-            OnObjectDisposed = null;
+                OnObjectDisposed?.Invoke();
+                OnObjectDisposed = null;
 
-            Children.ToList().ForEach(x => x.Dispose());
-            Children.Clear();
-            BehaviorComponents.ToList().ForEach(x => x.Dispose());
-            BehaviorComponents.Clear();
+                Children.ToList().ForEach(x => x.Dispose());
+                Children.Clear();
+                BehaviorComponents.ToList().ForEach(x => x.Dispose());
+                BehaviorComponents.Clear();
 
-            Transform.Dispose();
-            Transform = null;
-            Layout.Dispose();
-            Layout = null;
-            InteractiveSurface.Dispose();
-            InteractiveSurface = null;
-            Composition.Dispose();
-            Composition = null;
-            ImageEffects.Dispose();
-            ImageEffects = null;
-            PostProcessChain.Dispose();
-            PostProcessChain = null;
+                Transform.Dispose();
+                Transform = null;
+                Layout.Dispose();
+                Layout = null;
+                InteractiveSurface.Dispose();
+                InteractiveSurface = null;
+                Composition.Dispose();
+                Composition = null;
+                ImageEffects.Dispose();
+                ImageEffects = null;
+                PostProcessChain.Dispose();
+                PostProcessChain = null;
+            }
+            catch(Exception e) {}
+            finally
+            {
+                // Invalidate z-order cache when objects are disposed
+                Compositor._zOrderCacheValid = false;
+            
+                RemoveFromParent();
 
-            RemoveFromParent();
+                ObjectSurface.Dispose();
+                ObjectSurface = null;
 
-            ObjectSurface.Dispose();
-            ObjectSurface = null;
+                FResourceCounter.uiObjectCount--;
+                IsDisposed = true;
+                OnDispose();
+            }
 
-            // Invalidate z-order cache when objects are disposed
-            Compositor._zOrderCacheValid = false;
-
-            IsDisposed = true;
-            OnDispose();
         }
 
         protected virtual void OnDispose() { }

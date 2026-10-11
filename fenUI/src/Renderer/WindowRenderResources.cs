@@ -17,6 +17,7 @@ namespace FenUISharp
         public IDCompositionTarget? DCompTarget { get; private set; }
         public IDCompositionVisual? RootVisual { get; private set; }
         public IDXGISwapChain3? SwapChain { get; private set; }
+        public IDXGISwapChain? TempSwap { get; private set; }
 
         private IDCompositionDevice _dcompDevice = null!;
         private ID3D12CommandQueue? _commandQueue;
@@ -56,10 +57,13 @@ namespace FenUISharp
         public Action? OnDisposeAdditionals { get; set; }
         public Action<SKSurface>? OnFrameDone { get; set; }
 
+        private List<FAdditionalSurface> _additionalSurfaces = new();
+
         public WindowRenderResources(FWindow window, Action<SKCanvas> drawAction)
         {
             Window = window;
             DrawAction = drawAction;
+            FResourceCounter.winResourcesCount++;
 
             var dxcc = DirectCompositionContext.Instance;
             var clientSize = window.Shape.ClientSize;
@@ -140,8 +144,8 @@ namespace FenUISharp
                 AlphaMode = AlphaMode.Premultiplied
             };
 
-            var tempSwap = dxcc.Factory.CreateSwapChainForComposition(_commandQueue, swapChainDesc);
-            SwapChain = tempSwap.QueryInterface<IDXGISwapChain3>();
+            TempSwap = dxcc.Factory.CreateSwapChainForComposition(_commandQueue, swapChainDesc);
+            SwapChain = TempSwap.QueryInterface<IDXGISwapChain3>();
 
             RootVisual?.SetContent(SwapChain);
             _dcompDevice.Commit();
@@ -270,8 +274,8 @@ namespace FenUISharp
                 _resourcesNeedRecreation = true;
                 EnsureResourcesCreated();
 
-                OnDisposeAdditionals?.Invoke();
                 OnRebuildAdditionals?.Invoke();
+                _additionalSurfaces.ToList().ForEach(x => x.RebuildSurface());
 
                 RootVisual?.SetContent(SwapChain);
                 _dcompDevice.Commit();
@@ -508,11 +512,16 @@ namespace FenUISharp
 
         public FAdditionalSurface CreateAdditional(SKImageInfo info)
         {
+            var parts = CreateAdditionalParts(info);
+            var additionalSurface = new FAdditionalSurface(parts.Item1, parts.Item2, parts.Item3, parts.Item4, info);
+            _additionalSurfaces.Add(additionalSurface);
+            return additionalSurface;
+        }
+
+        internal (SKSurface, ID3D12Resource, GRD3DTextureResourceInfo, GRBackendTexture, SKImageInfo) CreateAdditionalParts(SKImageInfo info)
+        {
             if (_isDisposed)
-            {
-                FLogger.Error("CreateAdditional was called but devices were already disposed.");
-                return new FAdditionalSurface(SKSurface.Create(info), null, null, null, info, this);
-            }
+                throw new InvalidOperationException("CreateAdditional was called but devices were already disposed.");
 
             if (grContext == null || !SkiaDirectCompositionContext.IsDeviceValid())
                 throw new InvalidOperationException("GRContext is not initialized or device is invalid.");
@@ -565,7 +574,7 @@ namespace FenUISharp
 
             var surface = SKSurface.Create(grContext, backendTex, GRSurfaceOrigin.TopLeft, info.ColorType);
 
-            return new FAdditionalSurface(surface, texture, resourceInfo, backendTex, info, this);
+            return (surface, texture, resourceInfo, backendTex, info);
         }
 
         private void DisposeRenderTarget()
@@ -589,12 +598,22 @@ namespace FenUISharp
             _resourcesNeedRecreation = true;
         }
 
+        public void DisposeSurface(FAdditionalSurface surface)
+        {
+            if (!surface._disposed)
+                surface.Dispose();
+            _additionalSurfaces.Remove(surface);
+            FLogger.Log("Addi:" + _additionalSurfaces.Count);
+        }
+
         private bool _isDisposed;
 
         public void Dispose()
         {
             if (_isDisposed) return;
             _isDisposed = true;
+
+            FResourceCounter.winResourcesCount--;
 
             FLogger.Log<WindowRenderResources>($"Disposing WindowRenderResources for {Window.hWnd}...");
 
@@ -606,8 +625,15 @@ namespace FenUISharp
 
             try
             {
+
+                var wr = Window.RenderResources;
+                if (ReferenceEquals(wr, this)) Window.RenderResources = null!;
+
                 // Notify all FAdditionalSurface objects to clean up their resources
                 OnDisposeAdditionals?.Invoke();
+                _additionalSurfaces?.ToList().ForEach(x => x.Dispose());
+                _additionalSurfaces = null!;
+
                 OnDisposeAdditionals = null;
                 OnRebuildAdditionals = null;
 
@@ -663,6 +689,9 @@ namespace FenUISharp
                 try { SwapChain?.Dispose(); } catch { }
                 SwapChain = null;
 
+                try { TempSwap?.Dispose(); } catch { }
+                TempSwap = null;
+
                 try { RootVisual?.Dispose(); } catch { }
                 RootVisual = null;
                 try { DCompTarget?.Dispose(); } catch { }
@@ -689,6 +718,10 @@ namespace FenUISharp
                 catch { }
 
                 FLogger.Log<WindowRenderResources>($"Done disposing WindowRenderResources for {Window.hWnd}!");
+            }
+            catch (Exception e)
+            {
+                FLogger.Error($"WindowRenderResources.Dispose partial failure: {e}");
             }
             finally
             {

@@ -30,8 +30,6 @@ namespace FenUISharp.Objects
             // layout.MaxBlur = 10;
             // layout.BlurLength = 100;
 
-            FSimpleButton fg = new(new FText(TextModelFactory.CreateBasic("")), () => FContextMenuFactory.CreateContextMenu());
-            FSimpleButton fg2 = new(new FText(TextModelFactory.CreateBasic("")), () => new FPopupPanel(() => new(150, 400), hasTail: false, scaleAnimationFromZero: false).Show(() => new(0, 0)), position: () => new(200, 0));
             {
                 FText title = new(TextModelFactory.CreateBasic("Images", 20, bold: true), size: () => new Vector2(200, 75));
                 title.SetParent(panel);

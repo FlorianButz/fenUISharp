@@ -425,14 +425,14 @@ namespace FenUISharp.Objects
             tailPath?.Dispose();
             tailClip?.Dispose();
 
-            dispatcher?.Invoke(() => _activeInstances.Remove(this));
-
             if (!FContext.IsDisposingWindow)
             {
                 FContext.GetCurrentWindow().Callbacks.ClientMouseAction -= OnClientMouseAction;
                 FContext.GetCurrentWindow().Callbacks.OnFocusLost -= OnWindowFocusLost;
                 FContext.GetKeyboardInputManager()?.UnregisterKeybind(closeKeybind);
             }
+
+            _activeInstances.Remove(this);
         }
     }
 }

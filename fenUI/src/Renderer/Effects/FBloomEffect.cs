@@ -4,7 +4,7 @@ using SkiaSharp;
 
 namespace FenUISharp.RuntimeEffects
 {
-    public class FBloomEffect : IPostProcessEffect
+    public class FBloomEffect : IPostProcessEffect, IDisposable
     {
         private const string BLOOM_SKSL = @"
             uniform shader contentShader;
@@ -54,6 +54,7 @@ namespace FenUISharp.RuntimeEffects
             if (_downscaledSurface == null || _cachedDownWidth != downWidth || _cachedDownHeight != downHeight)
             {
                 _downscaledSurface?.Dispose();
+                _downscaledSurface = null!;
                 var downInfo = new SKImageInfo(downWidth, downHeight);
                 _downscaledSurface = FContext.GetCurrentWindow().RenderResources?.CreateAdditional(downInfo);
                 _cachedDownWidth = downWidth;
@@ -112,6 +113,12 @@ namespace FenUISharp.RuntimeEffects
         public void OnLateAfterRender(PPInfo info)
         {
 
+        }
+
+        public void Dispose()
+        {
+            _downscaledSurface.Dispose();
+            _downscaledSurface = null!;
         }
     }
 }

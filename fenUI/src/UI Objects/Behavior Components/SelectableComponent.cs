@@ -106,6 +106,12 @@ namespace FenUISharp.Behavior
         public override void ComponentDestroy()
         {
             base.ComponentDestroy();
+            
+            if (currentlySelected == this) currentlySelected = null;
+            Surface.OnMouseAction -= OnClick;
+            
+            FContext.GetKeyboardInputManager().UnregisterKeybind(tabKeybind);
+            FContext.GetCurrentWindow().Callbacks.ClientMouseAction -= GlobalMouseAction;
 
             if (!FContext.IsValidContext() || FContext.IsDisposingWindow)
             {
@@ -113,12 +119,7 @@ namespace FenUISharp.Behavior
                 return;
             }
 
-            if (currentlySelected == this) currentlySelected = null;
-            Surface.OnMouseAction -= OnClick;
-
             selectableComponents.Remove(this);
-            FContext.GetKeyboardInputManager().UnregisterKeybind(tabKeybind);
-            FContext.GetCurrentWindow().Callbacks.ClientMouseAction -= GlobalMouseAction;
         }
 
         private void OnTabPressed()

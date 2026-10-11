@@ -226,26 +226,31 @@ namespace FenUISharp
         /// </summary>
         public static void Demo()
         {
-            FNativeWindow window = new("Demo", "demoClass");
+            Thread t = new(() =>
+            {
+                FNativeWindow window = new("Demo", "demoClass");
 
-            window.Properties.MicaBackdropType = MicaBackdropType.TransientWindow;
-            window.Properties.UseSystemDarkMode = true;
-            // window.WindowThemeManager.SetTheme(Resources.GetTheme("default-light"));
+                window.Properties.MicaBackdropType = MicaBackdropType.TransientWindow;
+                window.Properties.UseSystemDarkMode = true;
+                // window.WindowThemeManager.SetTheme(Resources.GetTheme("default-light"));
 
-            window.Properties.AllowResize = true;
-            window.Properties.AllowMinimize = true;
-            window.Properties.AllowMaximize = true;
-            window.Properties.UseMica = true;
-            // window.DebugDisplayAreaCache = true;
-            // window.DebugDisplayBounds = true;
+                window.Properties.AllowResize = true;
+                window.Properties.AllowMinimize = true;
+                window.Properties.AllowMaximize = true;
+                window.Properties.UseMica = true;
+                // window.DebugDisplayAreaCache = true;
+                // window.DebugDisplayBounds = true;
 
-            string iconPath = Resources.ExtractResourceToTempFile<FenUI>($"{FenUI.ResourceLibName}.icons.fenui.ico");
-            window.Properties.SetWindowIcon(iconPath);
+                string iconPath = Resources.ExtractResourceToTempFile<FenUI>($"{FenUI.ResourceLibName}.icons.fenui.ico");
+                window.Properties.SetWindowIcon(iconPath);
 
-            window.WithView(new DemoViewPane());
+                window.WithView(new DemoViewPane());
 
-            window.Properties.IsWindowVisible = true;
-            window.BeginWindowLoop();
+                window.Properties.IsWindowVisible = true;
+                window.BeginWindowLoop();
+            });
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
         }
     }
 }

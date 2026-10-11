@@ -38,9 +38,6 @@ namespace FenUISharp
             RootViewPane.Transform.Anchor.SetStaticState(Vector2.Zero);
 
             RootViewPane.DisableWhenOutOfParentBounds = false;
-
-            // Make root pane default
-            FContext.WithRootViewPane(RootViewPane);
         }
 
         public void Dispose()
@@ -268,6 +265,7 @@ namespace FenUISharp
             foreach (var x in list)
             {
                 if (x.IsDisposed) continue;
+                if (x.InteractiveSurface.IgnoreInteractions.CachedValue) continue;
                 if (x.Transform.DrawLocalToGlobal(x.Shape.LocalBounds).Contains(new SKPoint(vector2.x, vector2.y))) return true;
             }
             return false;

@@ -240,8 +240,6 @@ namespace FenUISharp
 
                     FLogger.Log<FWindow>($"Resetting userdata (-21) for window {hWnd}...");
                     Win32APIs.SetWindowLongPtrA(hWnd, -21, IntPtr.Zero);
-                    if (Window.gch.IsAllocated)
-                        Window.gch.Free();
 
                     // Set running flag to false
                     FLogger.Log<FWindow>($"Disabling running flag");
@@ -267,11 +265,15 @@ namespace FenUISharp
                         // Initiate window destruction and disposal
                         FLogger.Log<FWindowProcedure>($"Disposing window {Window.hWnd}...");
                         Window.Dispose();
+
+                        // Pass to DefWindowProc so it calls DestroyWindow
+                        return Win32APIs.DefWindowProcW(hWnd, msg, wParam, lParam);
                     } 
                     else
+                    {
                         Window.Properties.IsWindowVisible = false;
-
-                    return IntPtr.Zero;
+                        return IntPtr.Zero;
+                    }
 
                 // When the window is destroyed
                 case (int)WindowMessages.WM_DESTROY:

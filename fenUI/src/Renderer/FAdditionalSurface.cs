@@ -1,9 +1,10 @@
+using FenUISharp.Logging;
 using SkiaSharp;
 using Vortice.Direct3D12;
 
 namespace FenUISharp
 {
-    public class FAdditionalSurface : IDisposable
+    public class FAdditionalSurface : AuditedDisposable
     {
         public SKSurface SkiaSurface { get; private set; }
         public ID3D12Resource Texture { get; private set; }
@@ -12,16 +13,14 @@ namespace FenUISharp
         public SKImageInfo Info { get; private set; }
         public bool WasRebuilt { get; private set; }
 
-        private WindowRenderResources WindowResources { get; set; }
-        private bool _disposed;
+        internal bool _disposed;
 
         public FAdditionalSurface(
             SKSurface s,
             ID3D12Resource d,
             GRD3DTextureResourceInfo r,
             GRBackendTexture t,
-            SKImageInfo info,
-            WindowRenderResources windowResources)
+            SKImageInfo info)
         {
             this.SkiaSurface = s;
             this.Texture = d;
@@ -30,36 +29,28 @@ namespace FenUISharp
 
             this.Info = info;
 
-            this.WindowResources = windowResources;
-            this.WindowResources.OnRebuildAdditionals += RebuildSurface;
-            this.WindowResources.OnDisposeAdditionals += Dispose;
+            FResourceCounter.textureCount++;
+            FResourceCounter.surfaceCount++;
         }
 
-        private void RebuildSurface()
+        internal void RebuildSurface()
         {
-            Dispose();
-            this.WindowResources.OnRebuildAdditionals += RebuildSurface;
-            this.WindowResources.OnDisposeAdditionals += Dispose;
-
-            try
+            if (_disposed)
             {
-                var newResources = WindowResources.CreateAdditional(Info);
-
-                SkiaSurface = newResources.SkiaSurface;
-                Texture = newResources.Texture;
-                ResourceInfo = newResources.ResourceInfo;
-                BackendTexture = newResources.BackendTexture;
-
-                _disposed = false;
-                WasRebuilt = true;
+                FLogger.Error("Trying to rebuild disposed surface.");
+                return;
             }
-            catch
-            {
-                _disposed = true;
-                this.WindowResources.OnRebuildAdditionals -= RebuildSurface;
-                this.WindowResources.OnDisposeAdditionals -= Dispose;
-                throw;
-            }
+
+            ReleaseTextures();
+
+            var parts = FContext.GetCurrentWindowResources()!.CreateAdditionalParts(Info);
+            SkiaSurface = parts.Item1;
+            Texture = parts.Item2;
+            ResourceInfo = parts.Item3;
+            BackendTexture = parts.Item4;
+
+            WasRebuilt = true;
+            FResourceCounter.textureCount++;
         }
 
         public bool RemoveRebuiltFlag()
@@ -77,11 +68,20 @@ namespace FenUISharp
             return true;
         }
 
-        public void Dispose()
+        protected override void OnDispose()
         {
             if (_disposed) return;
             _disposed = true;
 
+            ReleaseTextures();
+            FResourceCounter.surfaceCount--;
+
+            try { FContext.GetCurrentWindowResources()?.DisposeSurface(this); }
+            catch { }
+        }
+
+        private void ReleaseTextures()
+        {
             SkiaSurface?.Dispose();
             SkiaSurface = null!;
 
@@ -93,9 +93,7 @@ namespace FenUISharp
 
             BackendTexture?.Dispose();
             BackendTexture = null!;
-
-            this.WindowResources.OnRebuildAdditionals -= RebuildSurface;
-            this.WindowResources.OnDisposeAdditionals -= Dispose;
+            FResourceCounter.textureCount--;
         }
     }
 }

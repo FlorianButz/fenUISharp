@@ -84,7 +84,7 @@ namespace FenUISharp.Objects
             _model.PaneRoot = this;
 
             _modelItems = _model.Create();
-            _modelItems.ForEach(x => { if (x.Parent == null || x.Parent is ModelViewPane) x.SetParent(this); });
+            _modelItems.ForEach(x => { x.SetParent(this); });
 
             _model.OnViewShown();
 

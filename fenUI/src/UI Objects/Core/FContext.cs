@@ -5,21 +5,15 @@ namespace FenUISharp
 {
     public static class FContext
     {
-        public static float Time { get => (float)(CurrentWindow?.Time.Time ?? 0); }
-        public static float DeltaTime { get => (float)(CurrentWindow?.Time.DeltaTime ?? 0); }
+        public static float Time { get => (float)(GetCurrentWindow()?.Time.Time ?? 0); }
+        public static float DeltaTime { get => (float)(GetCurrentWindow()?.Time.DeltaTime ?? 0); }
         public static bool IsDisposingWindow { get => isDisposingWindow; }
 
         [ThreadStatic]
         internal static bool isDisposingWindow;
 
         [ThreadStatic]
-        private static FWindow? CurrentWindow;
-
-        [ThreadStatic]
-        private static Dispatcher? CurrentDispatcher;
-
-        [ThreadStatic]
-        private static ModelViewPane? RootViewPane;
+        private static WeakReference<FWindow> CurrentWindow;
 
         [ThreadStatic]
         internal static DateTime frameStartTime;
@@ -29,23 +23,25 @@ namespace FenUISharp
 
         public static double CurrentFrameTimeMillis { get => (DateTime.Now - frameStartTime).TotalMilliseconds; }
 
-        public static FWindow GetCurrentWindow() => CurrentWindow!;
-        public static Dispatcher GetCurrentDispatcher() => CurrentDispatcher ?? throw new Exception("GetCurrentDispatcher() cannot be called in an invalid FenUI context");
-        public static ModelViewPane? GetRootViewPane() => RootViewPane;
-        public static KeyboardInputManager GetKeyboardInputManager() => CurrentWindow?.WindowKeyboardInput!;
-        public static ThemeManager GetCurrentThemeManager() => CurrentWindow?.WindowThemeManager!;
+        public static FWindow GetCurrentWindow()
+        {
+            if (CurrentWindow.TryGetTarget(out var window))
+            {
+                return window;
+            }
+            return null!;
+        }
+
+        public static WindowRenderResources GetCurrentWindowResources() => GetCurrentWindow().RenderResources!;
+        public static Dispatcher GetCurrentDispatcher() => GetCurrentWindow()?.LogicDispatcher ?? throw new Exception("GetCurrentDispatcher() cannot be called in an invalid FenUI context");
+        public static ModelViewPane? GetRootViewPane()
+            => GetCurrentWindow().Surface.RootViewPane;
+        public static KeyboardInputManager GetKeyboardInputManager() => GetCurrentWindow()?.WindowKeyboardInput!;
+        public static ThemeManager GetCurrentThemeManager() => GetCurrentWindow()?.WindowThemeManager!;
 
         internal static void WithWindow(FWindow window)
-        {
-            CurrentWindow = window;
-            CurrentDispatcher = window.LogicDispatcher;
-        }
+            => CurrentWindow = new(window);
 
-        internal static void WithRootViewPane(ModelViewPane? view)
-        {
-            RootViewPane = view;
-        }
-
-        public static bool IsValidContext() => CurrentWindow != null && CurrentDispatcher != null && !CurrentWindow._disposingOrDisposed;
+        public static bool IsValidContext() => GetCurrentWindow() != null && (!GetCurrentWindow()?._disposingOrDisposed ?? true);
     }
 }
