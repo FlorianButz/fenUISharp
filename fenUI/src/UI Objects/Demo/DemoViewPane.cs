@@ -30,6 +30,12 @@ namespace FenUISharp.Objects
             // layout.MaxBlur = 10;
             // layout.BlurLength = 100;
 
+            FSimpleButton fga = new(new FText(TextModelFactory.CreateBasic("")), () => FenUI.Demo());
+            fga.Transform.LocalPosition.SetStaticState(new(100, 45));
+            FSimpleButton fg = new(new FText(TextModelFactory.CreateBasic("")), () => FContext.GetCurrentWindow().WithView(new DemoViewPane()));
+            FSimpleButton fg2 = new(new FText(TextModelFactory.CreateBasic("")), () => new FPopupPanel(() => new(150, 400), hasTail: false, scaleAnimationFromZero: false).Show(() => new(0, 0)), position: () => new(200, 0));
+
+
             {
                 FText title = new(TextModelFactory.CreateBasic("Images", 20, bold: true), size: () => new Vector2(200, 75));
                 title.SetParent(panel);
@@ -91,6 +97,26 @@ namespace FenUISharp.Objects
                 text4.Layout.MarginHorizontal.SetStaticState(65);
                 text4.Transform.Size.SetStaticState(new(0, text4.LayoutModel.GetBoundingRect(text4.Model, SKRect.Create(subpanel.Transform.Size.CachedValue.x, 250)).Height));
                 text4.SetParent(subpanel);
+
+                // Numeric text transition (SwiftUI .numericText()): a counter that steps up and down
+                FText counter = new(TextModelFactory.CreateBasic("1,250", 32, bold: true), size: () => new(0, 60));
+                counter.Layout.StretchHorizontal.SetStaticState(true);
+                counter.Layout.MarginHorizontal.SetStaticState(65);
+                counter.LayoutModel = new NumericTextLayoutProcessor(counter, new WrapLayout(counter));
+                counter.SetParent(subpanel);
+
+                int counterValue = 1250;
+                double nextCounterStep = 0;
+                FContext.GetCurrentWindow().Callbacks.OnPreUpdate += () =>
+                {
+                    if (FContext.Time < nextCounterStep) return;
+                    nextCounterStep = FContext.Time + 1.2;
+
+                    // Mostly small steps, sometimes a jump that changes the width
+                    int delta = Random.Shared.Next(4) == 0 ? Random.Shared.Next(-900, 9000) : Random.Shared.Next(-9, 25);
+                    counterValue = Math.Max(0, counterValue + delta);
+                    counter.Model = TextModelFactory.CreateBasic(counterValue.ToString("N0", System.Globalization.CultureInfo.InvariantCulture), 32, bold: true);
+                };
 
                 float val = 0;
                 int lastText = 0;
@@ -325,7 +351,7 @@ namespace FenUISharp.Objects
 
             // TODO: Fix layout update order
             // FContext.GetCurrentDispatcher().InvokeLater(() => layout.FullUpdateLayout(), 5L);
-            return new List<UIObject>() { panel };
+            return new List<UIObject>() { panel, fg, fg2, fga };
         }
     }
 }

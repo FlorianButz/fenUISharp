@@ -1,257 +1,598 @@
-
+using System.Globalization;
+using System.Text.RegularExpressions;
 using FenUISharp.Behavior;
-using FenUISharp.Mathematics;
-using FenUISharp.Objects.Text;
-using FenUISharp.Objects.Text.Layout;
 using FenUISharp.Objects.Text.Model;
+using FenUISharp.Objects.Text.Rendering;
 using SkiaSharp;
 
 namespace FenUISharp.Objects.Text.Layout
 {
+    /// <summary>
+    /// Recreates the SwiftUI <c>.contentTransition(.numericText())</c>.
+    /// Heavily inspired by: https://scrit.to/playground
+    /// </summary>
     public class NumericTextLayoutProcessor : LayoutProcessor
     {
-        private List<Glyph>? oldLayout;
-        private List<Glyph>? newLayout;
-        private Dictionary<char, SKPoint> oldGlyphPositions;
-        private Dictionary<char, int> oldGlyphCounts;
-        private Dictionary<char, int> newGlyphCounts;
+        #region Scritto constants (const.ts)
 
-        private AnimatorComponent mainAnimator;
-        private Dictionary<char, Spring> positionSprings;
-        private Dictionary<char, Spring> scaleSpringsDeparting;
-        private Dictionary<char, Spring> scaleStringArriving;
+        public float RollOffsetEm { get; init; } = 0.35f;
+        public float RollScale { get; init; } = 0.6f;
+        public float RollBlurEm { get; init; } = 0.1f;
+        public float RollRotation { get; init; } = 2f;
+        public float Stagger { get; init; } = 0.3f;
+        public float DurationMs { get; init; } = 550f;
+        public bool Bounce { get; init; } = false;
 
-        // Animation parameters - customizable
-        public float Duration { get; init; } = 0.4f;
-        public float DurationLengthAddition { get; init; } = 0.1f;
-        public float BlurRadius { get; init; } = 10f;
-        public float VerticalOffset { get; init; } = -10f;
-        public float SpringSpeed { get; init; } = 3f;
-        public float SpringSpringiness { get; init; } = 2f;
-        public float ScaleDownAmount { get; init; } = 0.1f;
-        public float GlyphDelay { get; init; } = 0.05f;
-        public Func<float, float> VerticalPositionEasingArrive { get; init; } = Easing.CombineInOut(Easing.EaseInBackDramatic, Easing.EaseOutExpo);
-        public Func<float, float> VerticalPositionEasingDepart { get; init; } = Easing.CombineInOut(Easing.EaseInExpo, Easing.EaseOutExpo);
-        public Func<float, float> SlidePositionEasing { get; init; } = Easing.EaseOutExpo;
-        public Func<float, float> FadeEasing { get; init; } = Easing.EaseInCubic;
+        public int Trend { get; set; } = 0;
+
         public bool LowerQualityOnAnimate { get; init; } = false;
 
-        private int totalGlyphs; // for computing total delay
-        private float totalDelay;
+        // DEFAULT_TRANSITION.easing
+        private static readonly float[] DefaultSpring =
+            [0f, .1052f, .3155f, .532f, .7112f, .8414f, .9265f, .9765f, 1.0023f, 1.013f, 1.0151f, 1.0133f, 1.01f, 1.0068f, 1.0041f, 1.0022f, 1.001f, 1f];
 
-        private enum GlyphTransitionType
+        // BOUNCE_TRANSITION.easing
+        private static readonly float[] BounceSpring =
+            [0f, 0.0843f, 0.2682f, 0.4765f, 0.6659f, 0.8165f, 0.9238f, 0.9918f, 1.0289f, 1.044f, 1.0453f, 1.039f, 1.0298f, 1.0204f, 1.0123f, 1.0062f, 1.0021f, 1f];
+
+        private const int RunBand = 2;
+        private const int MinFloatRun = 2;
+        private const int GroupWidth = 2;
+
+        private static readonly Regex NumberPattern = new(@"[-\u2212]?[0-9][0-9,_' \u00A0\u202F]*(?:\.[0-9]+)?", RegexOptions.Compiled);
+
+        #endregion
+
+        #region State
+
+        private struct Pose
         {
-            Unchanged,
-            Moving,
-            Departing,
-            Arriving
+            public float Dy, Scale, Rotation, Blur, Opacity;
+
+            public static Pose Identity => new() { Scale = 1, Opacity = 1 };
+
+            public static Pose Lerp(Pose a, Pose b, float t) => new()
+            {
+                Dy = a.Dy + (b.Dy - a.Dy) * t,
+                Scale = a.Scale + (b.Scale - a.Scale) * t,
+                Rotation = a.Rotation + (b.Rotation - a.Rotation) * t,
+
+                // Clamp due to possible spring overshoot
+                Blur = Math.Max(0, a.Blur + (b.Blur - a.Blur) * t),
+                Opacity = Math.Clamp(a.Opacity + (b.Opacity - a.Opacity) * t, 0, 1)
+            };
         }
+
+        private sealed class Roll
+        {
+            public double Start;
+            public float Delay;
+            public float Duration;
+            public Pose From;
+            public Pose To;
+
+            public double ShowsAt => Start + Delay;
+            public double End => Start + Delay + Duration;
+            public bool Finished(double now) => now >= End;
+
+            public Pose At(double now, float[] spring)
+            {
+                double local = now - Start - Delay;
+                float t = local <= 0 ? 0 : local >= Duration ? 1 : (float)(local / Duration);
+                return Pose.Lerp(From, To, EaseLinear(spring, t));
+            }
+        }
+
+        private sealed class Slide
+        {
+            public double Start;
+            public float Duration;
+            public float Offset;
+
+            public bool Finished(double now) => now >= Start + Duration;
+
+            public float At(double now)
+            {
+                float t = Duration <= 0 ? 1 : (float)Math.Clamp((now - Start) / Duration, 0, 1);
+                return Offset * (1 - ShrinkEase(t));
+            }
+        }
+
+        private sealed class Slot
+        {
+            public Roll? Roll;
+            public Slide? Slide;
+        }
+
+        private sealed class Departure
+        {
+            public required Glyph Source;
+            public float BaseX;
+            public float Y;
+            public required Roll Roll;
+            public double RideStart;
+            public float RideDuration;
+            public float RideOffset;
+
+            public float RideAt(double now)
+            {
+                if (RideOffset == 0) return 0;
+                float t = RideDuration <= 0 ? 1 : (float)Math.Clamp((now - RideStart) / RideDuration, 0, 1);
+                return RideOffset * ShrinkEase(t);
+            }
+        }
+
+        private readonly AnimatorComponent clockDriver;
+
+        // Milliseconds of anim time, only advances while something is animating
+        private double clock;
+
+        private string? committed;
+        private string committedText = "";
+        private List<Glyph> targets = new();
+        private readonly List<Slot> slots = new();
+        private readonly List<Departure> departures = new();
+
+        private readonly Dictionary<(float, SKFontStyleWeight, SKFontStyleSlant), float> pivotCache = new();
+
+        private float[] Spring => Bounce ? BounceSpring : DefaultSpring;
+
+        #endregion
 
         public NumericTextLayoutProcessor(FText parent, TextLayout innerLayout) : base(parent, innerLayout)
         {
-            oldGlyphPositions = new Dictionary<char, SKPoint>();
-            oldGlyphCounts = new Dictionary<char, int>();
-            newGlyphCounts = new Dictionary<char, int>();
-            positionSprings = new Dictionary<char, Spring>();
-            scaleSpringsDeparting = new Dictionary<char, Spring>();
-            scaleStringArriving = new Dictionary<char, Spring>();
-
-            parent.OnModelChanged += OnModelChanged;
-
-            mainAnimator = new(parent, t => t);
-            mainAnimator.OnValueUpdate += OnAnimValueUpdated;
-            mainAnimator.OnComplete += OnAnimComplete;
-        }
-
-        private void OnModelChanged()
-        {
-            if (newLayout != null)
+            clockDriver = new(parent, t => t);
+            clockDriver.OnValueUpdate += _ =>
             {
-                float glyphAnimTime = 1.0f;
-
-                int glyphCount = newLayout.Count;
-                float requiredDuration = GlyphDelay * Math.Max(0, glyphCount - 1) + glyphAnimTime;
-                mainAnimator.Duration = Math.Max(Duration, requiredDuration);
-
-                oldLayout = new List<Glyph>(newLayout.Select(g => new Glyph(
-                    g.Character, g.Position, g.Scale, g.Anchor, new Objects.Text.Model.TextStyle(g.Style), g.Size)));
-
-                oldGlyphPositions.Clear();
-                oldGlyphCounts.Clear();
-
-                foreach (var glyph in oldLayout)
-                {
-                    oldGlyphPositions[glyph.Character] = glyph.Position;
-                    oldGlyphCounts[glyph.Character] = oldGlyphCounts.GetValueOrDefault(glyph.Character, 0) + 1;
-                }
-            }
-
-            newLayout = null;
-            positionSprings.Clear();
-            scaleSpringsDeparting.Clear();
-            scaleStringArriving.Clear();
-
-            mainAnimator.Restart();
-
-            if (LowerQualityOnAnimate)
-                Owner.Quality.SetStaticState(0.85f);
-        }
-
-        private void OnAnimValueUpdated(float time)
-        {
-            Owner.Invalidate(Objects.UIObject.Invalidation.SurfaceDirty);
-        }
-
-        private void OnAnimComplete()
-        {
-            oldLayout = null;
-            Owner.Quality.SetStaticState(1f);
-        }
-
-        private float GetGlyphTime(float animationTime, int index)
-        {
-            if (totalGlyphs <= 1 || GlyphDelay <= 0)
-                return animationTime;
-
-            float start = index * GlyphDelay;
-            // Ensure the last glyph starts at or before the end
-            float maxStart = (totalGlyphs - 1) * GlyphDelay;
-            if (maxStart > 1f)
+                clock += FContext.DeltaTime * 1000.0;
+                Owner.Invalidate(UIObject.Invalidation.SurfaceDirty);
+            };
+            clockDriver.OnComplete += () =>
             {
-                // Scale down GlyphDelay so last glyph starts at 1
-                float scale = 1f / maxStart;
-                start = index * GlyphDelay * scale;
-            }
-            float t = (animationTime - start) / (1f - start);
-            return RMath.Clamp(t, 0f, 1f);
+                Owner.Invalidate(UIObject.Invalidation.SurfaceDirty);
+                if (LowerQualityOnAnimate)
+                    Owner.Quality.SetStaticState(1f);
+            };
         }
 
-        private GlyphTransitionType GetTransitionType(Glyph oldGlyph, Glyph newGlyph, int oldIndex, int newIndex)
-        {
-            if (oldGlyph == null && newGlyph != null)
-                return GlyphTransitionType.Arriving;
-            if (oldGlyph != null && newGlyph == null)
-                return GlyphTransitionType.Departing;
-            if (oldGlyph != null && newGlyph != null)
-            {
-                if (oldGlyph.Character == newGlyph.Character && oldIndex == newIndex)
-                    return GlyphTransitionType.Unchanged;
-                return GlyphTransitionType.Moving;
-            }
-            return GlyphTransitionType.Unchanged;
-        }
+        /// <summary>Measures the settled text: a measurement must not start or disturb a transition.</summary>
+        public override SKRect GetBoundingRect(TextModel model, SKRect cage, float padding = 1)
+            => InnerLayout.GetBoundingRect(model, cage, padding);
 
         public override List<Glyph> ProcessModel(TextModel model, SKRect bounds)
         {
-            newLayout = base.ProcessModel(model, bounds);
+            var layout = base.ProcessModel(model, bounds);
+            string labels = LabelsOf(layout);
 
-            // Setup delay metrics
-            totalGlyphs = newLayout.Count;
-            totalDelay = GlyphDelay * (totalGlyphs);
-
-            if (oldLayout == null)
-                return newLayout;
-
-            newGlyphCounts.Clear();
-            foreach (var glyph in newLayout)
-                newGlyphCounts[glyph.Character] = newGlyphCounts.GetValueOrDefault(glyph.Character, 0) + 1;
-
-            float rawTime = Easing.EaseOutCubic(mainAnimator.Time);
-
-            var processedGlyphs = new List<Glyph>();
-            var oldGlyphsUsed = new HashSet<int>();
-
-            for (int i = 0; i < oldLayout.Count; i++)
+            if (committed == null)
             {
-                var oldGlyph = oldLayout[i];
-                Glyph? matchingNewGlyph = null;
-                int matchingNewIndex = -1;
-
-                // Try to find a matching new glyph
-                for (int j = 0; j < newLayout.Count; j++)
-                {
-                    if (newLayout[j].Character == oldGlyph.Character && !oldGlyphsUsed.Contains(j))
-                    {
-                        matchingNewGlyph = newLayout[j];
-                        matchingNewIndex = j;
-                        oldGlyphsUsed.Add(j);
-                        break;
-                    }
-                }
-
-                // If no match, treat as departing
-                var type = GetTransitionType(oldGlyph, matchingNewGlyph, i, matchingNewIndex);
-                float t = GetGlyphTime(rawTime, i);
-                var glyph = ProcessGlyph(oldGlyph, matchingNewGlyph, type, t, i);
-                if (glyph != null)
-                    processedGlyphs.Add(glyph);
+                // The first value is set, not animated.
+                Commit(layout, labels, model.Text);
+                return layout;
             }
 
-            for (int i = 0; i < newLayout.Count; i++)
-            {
-                if (oldGlyphsUsed.Contains(i)) continue;
-                var newGlyph = newLayout[i];
-                float t = GetGlyphTime(rawTime, i);
-                var glyph = ProcessGlyph(null, newGlyph, GlyphTransitionType.Arriving, t, i);
-                if (glyph != null)
-                    processedGlyphs.Add(glyph);
-            }
+            if (labels != committed)
+                BeginTransition(layout, labels, model);
+            else if (layout.Count == slots.Count)
+                targets = layout;
 
-            return processedGlyphs;
+            return Compose(layout, model);
         }
 
-        private Glyph? ProcessGlyph(Glyph? oldGlyph, Glyph? newGlyph, GlyphTransitionType type, float t, int index)
+        private void Commit(List<Glyph> layout, string labels, string text)
         {
-            switch (type)
+            committed = labels;
+            committedText = text;
+            targets = layout;
+            slots.Clear();
+            for (int i = 0; i < layout.Count; i++) slots.Add(new Slot());
+        }
+
+        private void BeginTransition(List<Glyph> layout, string labels, TextModel model)
+        {
+            double now = clock;
+            string prev = committed!;
+            float duration = DurationMs;
+            float[] spring = Spring;
+
+            // Where the value stands now, mid-slide included
+            float VisualX(int i) => targets[i].Position.X + (slots[i].Slide?.At(now) ?? 0);
+            float LeftOf(Glyph g) => g.Position.X - g.Size.Width / 2;
+            bool SameLine(Glyph a, Glyph b) => Math.Abs(a.Position.Y - b.Position.Y) < Math.Max(a.Size.Height, 1) * 0.5f;
+
+            float anchor = model.Align.HorizontalAlign switch
             {
-                case GlyphTransitionType.Unchanged:
-                    return newGlyph;
+                TextAlign.AlignType.Middle => 0.5f,
+                TextAlign.AlignType.End => 1f,
+                _ => 0f
+            };
 
-                case GlyphTransitionType.Moving:
-                    if (oldGlyph == null || newGlyph == null) return newGlyph;
+            var (prefixCount, suffixCount, oldSuffix, midEnd) = Diff(prev, labels, anchor);
+            int trend = Trend != 0 ? Math.Sign(Trend) : TrendOf(committedText, model.Text);
 
-                    Vector2 start = new Vector2(oldGlyph.Position.X, oldGlyph.Position.Y);
-                    Vector2 end = new Vector2(newGlyph.Position.X, newGlyph.Position.Y);
-
-                    var pos = Vector2.Lerp(start, end, SlidePositionEasing(t));
-
-                    return new Glyph(newGlyph.Character, new SKPoint(pos.x, pos.y), newGlyph.Scale, newGlyph.Anchor, new TextStyle(newGlyph.Style), newGlyph.Size);
-
-                case GlyphTransitionType.Departing:
-                    if (oldGlyph == null) return null;
-
-                    float ease = VerticalPositionEasingDepart(t);
-                    float fade = FadeEasing(t);
-
-                    var dp = new SKPoint(oldGlyph.Position.X, oldGlyph.Position.Y - ease * VerticalOffset);
-                    float sd = RMath.Lerp(1f, ScaleDownAmount, fade);
-
-                    var dg = new Glyph(oldGlyph.Character, dp, new SKSize(sd, sd), oldGlyph.Anchor, new TextStyle(oldGlyph.Style), oldGlyph.Size)
-                    {
-                        Style = { BlurRadius = fade * BlurRadius, Opacity = 1f - fade }
-                    };
-
-                    return dg;
-
-                case GlyphTransitionType.Arriving:
-                    if (newGlyph == null) return null;
-
-                    float revEase = VerticalPositionEasingArrive(1f - t);
-                    float revFade = FadeEasing(1f - t);
-
-                    var ap = new SKPoint(newGlyph.Position.X, newGlyph.Position.Y + revEase * VerticalOffset);
-                    float sa = RMath.Lerp(1f, ScaleDownAmount, revFade);
-
-                    var ag = new Glyph(newGlyph.Character, ap, new SKSize(sa, sa), newGlyph.Anchor, new TextStyle(newGlyph.Style), newGlyph.Size)
-                    {
-                        Style = { BlurRadius = revFade * BlurRadius, Opacity = 1f - revFade }
-                    };
-
-                    return ag;
-
-                default:
-                    return newGlyph;
+            float shift = 0;
+            if (targets.Count > 0 && layout.Count > 0 && SameLine(targets[0], layout[0]))
+            {
+                float oldEdge = LeftOf(targets[0]) + (slots[0].Slide?.At(now) ?? 0);
+                shift = LeftOf(layout[0]) - oldEdge;
+                if (Math.Abs(shift) < 0.5f) shift = 0;
             }
+
+            // Depart: the changed middle and the dropped tail of the old value
+            float exitMs = duration / 2;
+            int freshExits = 0;
+
+            void Depart(int i)
+            {
+                var g = targets[i];
+                if (char.IsWhiteSpace(g.Character)) return;
+
+                var running = slots[i].Roll;
+                Pose from = running != null && !running.Finished(now) ? running.At(now, spring) : Pose.Identity;
+
+                departures.Add(new Departure
+                {
+                    Source = g,
+                    BaseX = VisualX(i),
+                    Y = g.Position.Y,
+                    Roll = new Roll
+                    {
+                        Start = now,
+                        Delay = 0,
+                        Duration = exitMs,
+                        From = from,
+                        To = RolledPose(-trend, g.Style.FontSize)
+                    }
+                });
+                freshExits++;
+            }
+
+            int departuresBefore = departures.Count;
+            for (int i = prefixCount; i < oldSuffix; i++) Depart(i);
+            for (int i = oldSuffix + suffixCount; i < prev.Length; i++) Depart(i);
+
+            for (int k = 0; k < departures.Count; k++)
+            {
+                var d = departures[k];
+                if (k < departuresBefore) d.BaseX += d.RideAt(now);
+                d.RideStart = now;
+                d.RideDuration = duration;
+                d.RideOffset = shift;
+            }
+
+            var newSlots = new Slot[labels.Length];
+            float total = duration;
+
+            float prefixDx = 0;
+            if (prefixCount > 0 && SameLine(targets[0], layout[0]))
+                prefixDx = VisualX(0) - layout[0].Position.X;
+            for (int i = 0; i < prefixCount; i++)
+                newSlots[i] = Keep(slots[i], prefixDx);
+
+            float suffixDx = 0;
+            if (suffixCount > 0 && SameLine(targets[oldSuffix], layout[midEnd]))
+                suffixDx = VisualX(oldSuffix) - layout[midEnd].Position.X;
+            for (int i = 0; i < suffixCount; i++)
+                newSlots[midEnd + i] = Keep(slots[oldSuffix + i], suffixDx);
+
+            Slot Keep(Slot old, float dx)
+            {
+                old.Slide = Math.Abs(dx) >= 0.5f ? new Slide { Start = now, Duration = total, Offset = dx } : null;
+                return old;
+            }
+
+            // Arrive: staggered from the value's start, after the departures have cleared
+            var enters = new List<int>();
+            for (int i = prefixCount; i < midEnd; i++) enters.Add(i);
+            for (int i = midEnd + suffixCount; i < labels.Length; i++) enters.Add(i);
+
+            float edge = layout.Count > 0 ? LeftOf(layout[0]) : 0;
+            float lo = float.PositiveInfinity, last = float.NegativeInfinity;
+            foreach (int i in enters)
+            {
+                float offset = Math.Abs(LeftOf(layout[i]) - edge);
+                lo = Math.Min(lo, offset);
+                last = Math.Max(last, offset);
+            }
+            float reach = last > lo ? last - lo : 1;
+            float step = enters.Count > 0 ? duration * Stagger * Math.Max(enters.Count - 1, 0) / enters.Count : 0;
+
+            float handOff = freshExits == 0 ? 0 : Math.Max(0,
+                CrossingFraction(spring, 0.9f) * exitMs - CrossingFraction(spring, 0.1f) * duration);
+
+            float pending = 0;
+            foreach (var s in newSlots)
+                if (s?.Roll != null && s.Roll.ShowsAt > now)
+                    pending = Math.Max(pending, (float)(s.Roll.ShowsAt - now));
+
+            float wait = Math.Max(handOff, pending);
+
+            foreach (int i in enters)
+            {
+                var g = layout[i];
+                var slot = new Slot();
+                if (shift != 0)
+                    slot.Slide = new Slide { Start = now, Duration = total, Offset = -shift };
+
+                if (!char.IsWhiteSpace(g.Character))
+                {
+                    float offset = Math.Abs(LeftOf(g) - edge);
+                    float delay = step * Math.Clamp(offset - lo, 0, reach) / reach + wait;
+                    slot.Roll = new Roll
+                    {
+                        Start = now,
+                        Delay = delay,
+                        Duration = duration,
+                        From = RolledPose(trend, g.Style.FontSize),
+                        To = Pose.Identity
+                    };
+                }
+                newSlots[i] = slot;
+            }
+
+            slots.Clear();
+            slots.AddRange(newSlots);
+            committed = labels;
+            committedText = model.Text;
+            targets = layout;
+
+            // Keep the clock running until the last glyph has settled
+            double end = now;
+            foreach (var s in slots)
+            {
+                if (s.Roll != null) end = Math.Max(end, s.Roll.End);
+                if (s.Slide != null) end = Math.Max(end, s.Slide.Start + s.Slide.Duration);
+            }
+            foreach (var d in departures)
+                end = Math.Max(end, Math.Max(d.Roll.End, d.RideStart + d.RideDuration));
+
+            clockDriver.Duration = (float)((end - now) / 1000.0) + 0.05f;
+            clockDriver.Restart();
+
+            if (LowerQualityOnAnimate)
+                Owner.Quality.SetStaticState(0.85f);
+
+            Owner.Invalidate(UIObject.Invalidation.SurfaceDirty);
+        }
+
+        private List<Glyph> Compose(List<Glyph> layout, TextModel model)
+        {
+            double now = clock;
+            float[] spring = Spring;
+
+            departures.RemoveAll(d => d.Roll.Finished(now));
+            if (departures.Count == 0 && slots.TrueForAll(s => s.Roll == null && s.Slide == null))
+                return layout;
+
+            var result = new List<Glyph>(layout.Count + departures.Count);
+            int count = Math.Min(layout.Count, slots.Count);
+
+            for (int i = 0; i < count; i++)
+            {
+                var g = layout[i];
+                var slot = slots[i];
+
+                if (slot.Roll != null && slot.Roll.Finished(now)) slot.Roll = null;
+                if (slot.Slide != null && slot.Slide.Finished(now)) slot.Slide = null;
+
+                if (slot.Roll == null && slot.Slide == null)
+                {
+                    result.Add(g);
+                    continue;
+                }
+
+                float x = g.Position.X + (slot.Slide?.At(now) ?? 0);
+                Pose pose = slot.Roll?.At(now, spring) ?? Pose.Identity;
+                result.Add(Posed(g, x, g.Position.Y, pose, model));
+            }
+            for (int i = count; i < layout.Count; i++) result.Add(layout[i]);
+
+            // Departing ink sits above the value, as in Scritto.
+            foreach (var d in departures)
+                result.Add(Posed(d.Source, d.BaseX + d.RideAt(now), d.Y, d.Roll.At(now, spring), model));
+
+            return result;
+        }
+
+        /// <summary>
+        /// Where a roll ends: <c>translateY(dir * 0.35em) scale(0.6) rotateZ(2deg)</c>, <c>blur(0.1em)</c>, transparent.
+        /// <paramref name="direction"/> is +1 below the line, -1 above it.
+        /// </summary>
+        private Pose RolledPose(int direction, float fontSize) => new()
+        {
+            Dy = direction * RollOffsetEm * fontSize,
+            Scale = RollScale,
+            Rotation = RollRotation,
+            Blur = RollBlurEm * fontSize,
+            Opacity = 0
+        };
+
+        private Glyph Posed(Glyph source, float x, float y, Pose pose, TextModel model)
+        {
+            var style = new TextStyle(source.Style)
+            {
+                BlurRadius = source.Style.BlurRadius + pose.Blur,
+                Opacity = source.Style.Opacity * pose.Opacity
+            };
+
+            // A glyph turns and scales about the centre of its line box (transform-origin: center).
+            // The renderer pivots at (X + W * anchor.X / 2, Y - H * anchor.Y / 2).
+            float height = Math.Max(source.Size.Height, 1);
+            float anchorY = 2 * PivotAboveBaseline(source.Style, model.Typeface) / height;
+
+            return new Glyph(
+                source.Character,
+                new SKPoint(x, y + pose.Dy),
+                new SKSize(source.Scale.Width * pose.Scale, source.Scale.Height * pose.Scale),
+                new SKPoint(0, anchorY),
+                style,
+                source.Size)
+            {
+                Rotation = source.Rotation + pose.Rotation
+            };
+        }
+
+        private float PivotAboveBaseline(TextStyle style, FTypeface typeface)
+        {
+            var key = (style.FontSize, style.Weight, style.Slant);
+            if (pivotCache.TryGetValue(key, out float pivot)) return pivot;
+
+            using (var font = TextRenderer.CreateFont('0', typeface, style))
+            {
+                var metrics = font.Metrics;
+                // Centre of the content area: halfway between ascent (negative) and descent.
+                pivot = (-metrics.Ascent - metrics.Descent) / 2f;
+            }
+            pivotCache[key] = pivot;
+            return pivot;
+        }
+
+        // Helpers
+
+        private static string LabelsOf(List<Glyph> layout)
+        {
+            var chars = new char[layout.Count];
+            for (int i = 0; i < layout.Count; i++) chars[i] = layout[i].Character;
+            return new string(chars);
+        }
+
+        /// <summary>
+        /// Splits a change into a kept prefix, a changed middle and a kept suffix.
+        /// The suffix may float a few places when a run of at least two glyphs still matches after the change shifted it.
+        /// </summary>
+        private static (int prefixCount, int suffixCount, int oldSuffix, int midEnd) Diff(string prev, string next, float anchor)
+        {
+            int lenOld = prev.Length;
+            int lenNew = next.Length;
+
+            int start = 0;
+            while (start < lenOld && start < lenNew && prev[start] == next[start]) start++;
+
+            static bool MidWord(char a, char b) => char.IsLetter(a) && char.IsLetter(b);
+            bool MayTravel(int i, int j, float travel) =>
+                Math.Abs(travel) <= 1e-9 ||
+                (!(i > 0 && MidWord(prev[i], prev[i - 1])) && !(j > 0 && MidWord(next[j], next[j - 1])));
+
+            int best = 0;
+            int maxSuffix = Math.Min(lenOld - start, lenNew - start);
+            while (best < maxSuffix && prev[lenOld - 1 - best] == next[lenNew - 1 - best]) best++;
+            if (best > 0 && !MayTravel(lenOld - best, lenNew - best, (1 - anchor) * (lenNew - lenOld))) best = 0;
+            int oldSuffix = lenOld - best;
+            int midEnd = lenNew - best;
+
+            int near = lenNew < lenOld ? 1 : -1;
+            for (int step = 0; step <= RunBand * 2; step++)
+            {
+                int shift = lenNew - lenOld + ((step + 1) >> 1) * ((step & 1) != 0 ? near : -near);
+                int lo = shift < 0 ? start - shift : start;
+                int run = 0;
+                for (int i = Math.Min(lenOld, lenNew - shift) - 1; i >= lo; i--)
+                {
+                    if (prev[i] == next[i + shift])
+                    {
+                        run++;
+                        float travel = shift - anchor * (lenNew - lenOld);
+                        if (run > best && run >= MinFloatRun && Math.Abs(travel) <= run + GroupWidth && MayTravel(i, i + shift, travel))
+                        {
+                            best = run;
+                            oldSuffix = i;
+                            midEnd = i + shift;
+                        }
+                    }
+                    else run = 0;
+
+                    if (run + i - lo <= best) break;
+                }
+            }
+
+            return (start, best, oldSuffix, midEnd);
+        }
+
+        private static List<double> NumbersOf(string value)
+        {
+            var result = new List<double>();
+            foreach (Match match in NumberPattern.Matches(value))
+            {
+                string digits = Regex.Replace(match.Value, @"[^0-9.]", "");
+                if (!TryParseLeading(digits, out double n)) continue;
+                result.Add(match.Value[0] == '-' || match.Value[0] == '\u2212' ? -n : n);
+            }
+            return result;
+        }
+
+        private static bool TryParseLeading(string s, out double value)
+        {
+            int end = 0;
+            bool dot = false;
+            while (end < s.Length && (char.IsAsciiDigit(s[end]) || (s[end] == '.' && !dot)))
+            {
+                if (s[end] == '.') dot = true;
+                end++;
+            }
+            return double.TryParse(s.AsSpan(0, end), NumberStyles.Float, CultureInfo.InvariantCulture, out value) && double.IsFinite(value);
+        }
+
+        /// <summary>1 when the first number that changed grew (or nothing comparable changed), -1 when it shrank.</summary>
+        private static int TrendOf(string prev, string next)
+        {
+            var before = NumbersOf(prev);
+            var after = NumbersOf(next);
+            if (before.Count == 0 || before.Count != after.Count) return 1;
+            for (int i = 0; i < before.Count; i++)
+                if (after[i] != before[i]) return after[i] > before[i] ? 1 : -1;
+            return 1;
+        }
+
+        private static float EaseLinear(float[] stops, float t)
+        {
+            if (t <= 0) return stops[0];
+            if (t >= 1) return stops[^1];
+            float x = t * (stops.Length - 1);
+            int i = (int)x;
+            return stops[i] + (stops[i + 1] - stops[i]) * (x - i);
+        }
+
+        /// <summary>The share of the duration at which the curve first reaches <paramref name="target"/>.</summary>
+        private static float CrossingFraction(float[] stops, float target)
+        {
+            for (int i = 1; i < stops.Length; i++)
+            {
+                if (stops[i] >= target)
+                {
+                    float lo = stops[i - 1];
+                    float within = lo >= target ? 0 : (target - lo) / (stops[i] - lo);
+                    return (i - 1 + within) / (stops.Length - 1);
+                }
+            }
+            return 1;
+        }
+
+        // SHRINK_EASING: cubic-bezier(0.65, 0, 0.35, 1)
+        private static readonly Func<float, float> ShrinkEase = CubicBezier(0.65f, 0f, 0.35f, 1f);
+
+        private static Func<float, float> CubicBezier(float x1, float y1, float x2, float y2)
+        {
+            float cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+            float cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+            float XAt(float t) => ((ax * t + bx) * t + cx) * t;
+            float SlopeAt(float t) => (3 * ax * t + 2 * bx) * t + cx;
+
+            return x =>
+            {
+                if (x <= 0) return 0;
+                if (x >= 1) return 1;
+                float t = x;
+                for (int i = 0; i < 8; i++)
+                {
+                    float off = XAt(t) - x;
+                    if (Math.Abs(off) < 1e-5f) break;
+                    float slope = SlopeAt(t);
+                    if (Math.Abs(slope) < 1e-6f) break;
+                    t -= off / slope;
+                }
+                t = Math.Clamp(t, 0, 1);
+                return ((ay * t + by) * t + cy) * t;
+            };
         }
     }
 }
