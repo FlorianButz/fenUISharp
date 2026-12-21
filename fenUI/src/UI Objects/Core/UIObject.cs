@@ -645,28 +645,34 @@ namespace FenUISharp.Objects
                     _themeManager.ThemeChanged -= OnThemeChanged;
                 _themeManager = null;
 
-                OnObjectDisposed?.Invoke();
+                SafeDispose("OnObjectDisposed", () => OnObjectDisposed?.Invoke());
                 OnObjectDisposed = null;
 
-                Children.ToList().ForEach(x => x.Dispose());
+                foreach (var child in Children.ToList())
+                    SafeDispose($"child {child}", () => { if (!child.IsDisposed) child.Dispose(); });
                 Children.Clear();
-                BehaviorComponents.ToList().ForEach(x => x.Dispose());
+
+                foreach (var behavior in BehaviorComponents.ToList())
+                    SafeDispose(behavior.GetType().Name, behavior.Dispose);
                 BehaviorComponents.Clear();
 
-                Transform.Dispose();
+                SafeDispose(nameof(Transform), () => Transform?.Dispose());
                 Transform = null;
-                Layout.Dispose();
+                SafeDispose(nameof(Layout), () => Layout?.Dispose());
                 Layout = null;
-                InteractiveSurface.Dispose();
+                SafeDispose(nameof(InteractiveSurface), () => InteractiveSurface?.Dispose());
                 InteractiveSurface = null;
-                Composition.Dispose();
+                SafeDispose(nameof(Composition), () => Composition?.Dispose());
                 Composition = null;
-                ImageEffects.Dispose();
+                SafeDispose(nameof(ImageEffects), () => ImageEffects?.Dispose());
                 ImageEffects = null;
-                PostProcessChain.Dispose();
+                SafeDispose(nameof(PostProcessChain), () => PostProcessChain?.Dispose());
                 PostProcessChain = null;
             }
-            catch(Exception e) {}
+            catch (Exception e)
+            {
+                FLogger.Error($"Exception while disposing {this}: {e}");
+            }
             finally
             {
                 // Invalidate z-order cache when objects are disposed
@@ -674,7 +680,7 @@ namespace FenUISharp.Objects
             
                 RemoveFromParent();
 
-                ObjectSurface.Dispose();
+                ObjectSurface?.Dispose();
                 ObjectSurface = null;
 
                 FResourceCounter.uiObjectCount--;
@@ -685,6 +691,12 @@ namespace FenUISharp.Objects
         }
 
         protected virtual void OnDispose() { }
+
+        private void SafeDispose(string what, Action action)
+        {
+            try { action(); }
+            catch (Exception e) { FLogger.Error($"Failed to dispose {what} of {this}: {e.Message}"); }
+        }
 
         void CheckIfSurfaceCanBeDisposed()
         {

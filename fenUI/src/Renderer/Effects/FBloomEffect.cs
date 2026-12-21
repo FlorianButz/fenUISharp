@@ -67,7 +67,7 @@ namespace FenUISharp.RuntimeEffects
             downCanvas.Clear(SKColors.Transparent);
             downCanvas.Scale(1f / downscale);
 
-            var thresholdIntensityShader = CreateShader(info, snap);
+            var thresholdIntensityShader = CreateShader(info, snap, out var contentShader);
             var blurFilter = SKImageFilter.CreateBlur(RMath.Clamp(BloomSpread, 0f, 35f) / downscale, RMath.Clamp(BloomSpread, 0f, 35f) / downscale);
             var bloomPaint = new SKPaint { Shader = thresholdIntensityShader };
 
@@ -87,20 +87,23 @@ namespace FenUISharp.RuntimeEffects
             bloomPaint.Dispose();
             blurFilter.Dispose();
             thresholdIntensityShader?.Dispose();
+            contentShader?.Dispose();
             snap.Dispose();
         }
 
-        private SKShader CreateShader(PPInfo info, SKImage snapshot)
+        private SKShader? CreateShader(PPInfo info, SKImage snapshot, out SKShader? contentShader)
         {
+            contentShader = null;
             if (_bloomEffect == null) return null;
-            var uniforms = new SKRuntimeEffectUniforms(_bloomEffect);
+            using var uniforms = new SKRuntimeEffectUniforms(_bloomEffect);
             uniforms["iResolution"] = new float[] { info.sourceInfo.Width, info.sourceInfo.Height };
             uniforms["intensity"] = RMath.Clamp(BloomIntensity, 0, 10);
             uniforms["threshold"] = RMath.Clamp(BloomThreshold, 0, 1);
             uniforms["downsampling"] = (float)RMath.Clamp(Downsampling, 1, 12);
 
-            var children = new SKRuntimeEffectChildren(_bloomEffect);
-            children["contentShader"] = snapshot.ToShader(SKShaderTileMode.Decal, SKShaderTileMode.Decal, new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.Nearest));
+            using var children = new SKRuntimeEffectChildren(_bloomEffect);
+            contentShader = snapshot.ToShader(SKShaderTileMode.Decal, SKShaderTileMode.Decal, new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.Nearest));
+            children["contentShader"] = contentShader;
 
             return _bloomEffect.ToShader(uniforms, children) ?? throw new Exception("Unable to create shader.");
         }
@@ -117,8 +120,10 @@ namespace FenUISharp.RuntimeEffects
 
         public void Dispose()
         {
-            _downscaledSurface.Dispose();
+            _downscaledSurface?.Dispose();
             _downscaledSurface = null!;
+            _bloomEffect?.Dispose();
+            _bloomEffect = null!;
         }
     }
 }

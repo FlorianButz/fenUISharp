@@ -59,6 +59,20 @@ namespace FenUISharp
 
         private List<FAdditionalSurface> _additionalSurfaces = new();
 
+        /// <summary>
+        /// Maximum bytes Skia may keep in its GPU resource cache for this window
+        /// </summary>
+        public static long ResourceCacheLimitBytes { get; set; } = 96L * 1024 * 1024;
+
+        /// <summary>
+        /// Resources that have not been used for this long are purged from Skia's cache
+        /// </summary>
+        public static TimeSpan UnusedResourceLifetime { get; set; } = TimeSpan.FromSeconds(5);
+
+        private long _frameCounter;
+        private const int PurgeIntervalFrames = 120;
+        private bool _trimRequested;
+
         public WindowRenderResources(FWindow window, Action<SKCanvas> drawAction)
         {
             Window = window;
@@ -74,7 +88,9 @@ namespace FenUISharp
 
             CreateCommandQueue();
             _backendContext = CreateBackendContext();
-            grContext = SkiaDirectCompositionContext.CreateGrContext(_commandQueue);
+            grContext = SkiaDirectCompositionContext.CreateGrContext(_backendContext);
+
+            grContext.SetResourceCacheLimit(ResourceCacheLimitBytes);
             CreateSwapChainAndDComp();
             CreateCommandObjects();
             InitFence();
@@ -230,7 +246,7 @@ namespace FenUISharp
             float scaleX = (float)newWidth / (float)_width;
             float scaleY = (float)newHeight / (float)_height;
 
-            var transform = _dcompDevice.CreateScaleTransform();
+            using var transform = _dcompDevice.CreateScaleTransform();
             transform?.SetScaleX(scaleX);
             transform?.SetScaleY(scaleY);
             RootVisual?.SetTransform(transform);
@@ -453,6 +469,8 @@ namespace FenUISharp
 
                 SwapChain.Present(1, PresentFlags.None);
                 _dcompDevice.Commit();
+
+                PurgeCachedResources();
             }
             catch (Exception ex)
             {
@@ -461,6 +479,35 @@ namespace FenUISharp
             finally
             {
                 Monitor.Exit(_resourceLock);
+            }
+        }
+
+        /// <summary>
+        /// Requests that all unlocked GPU resources (scratch textures, staging buffers, filter results)
+        /// are released after the next frame. Call after large scene changes, e.g. swapping views.
+        /// </summary>
+        public void RequestTrim() => _trimRequested = true;
+
+        private void PurgeCachedResources()
+        {
+            if (grContext == null) return;
+
+            try
+            {
+                if (_trimRequested)
+                {
+                    _trimRequested = false;
+                    grContext.Submit(false);
+                    grContext.PurgeUnlockedResources(false);
+                    return;
+                }
+
+                if (++_frameCounter % PurgeIntervalFrames == 0)
+                    grContext.PurgeUnusedResources((long)UnusedResourceLifetime.TotalMilliseconds);
+            }
+            catch (Exception ex)
+            {
+                FLogger.Error($"Failed to purge GPU resources: {ex.Message}");
             }
         }
 
@@ -483,24 +530,35 @@ namespace FenUISharp
         {
             lock (_resourceLock)
             {
-                if (_surface == null || !SkiaDirectCompositionContext.IsDeviceValid())
+                if (_surface == null || grContext == null || !SkiaDirectCompositionContext.IsDeviceValid())
                     return null;
 
                 try
                 {
-                    WaitForGpu();
+                    var src = SKRectI.Intersect(
+                        new SKRectI((int)region.Left, (int)region.Top, (int)region.Right, (int)region.Bottom),
+                        new SKRectI(0, 0, _width, _height));
+                    if (src.Width <= 0 || src.Height <= 0)
+                        return null;
 
-                    grContext?.Submit(true);
+                    quality = RMath.Clamp(quality, 0.01f, 1f);
+                    int w = Math.Max(1, (int)(src.Width * quality));
+                    int h = Math.Max(1, (int)(src.Height * quality));
 
-                    _surface.Canvas.Flush();
-                    _surface.Flush();
+                    // Stay on the GPU. Previously this drew a GPU snapshot into a raster surface, which forced a
+                    // GPU->CPU readback (readback heap) and a CPU->GPU upload (upload heap) of a brand-new image
+                    // every frame. Both live in CPU-visible memory and pile up in Skia's resource cache.
+                    // Budgeted Skia surfaces are recycled as scratch textures instead.
+                    using var snapshot = _surface.Snapshot();
+                    using var target = SKSurface.Create(grContext, true, new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
+                    if (snapshot == null || target == null)
+                        return null;
 
-                    using var snapshot = _surface.Snapshot(new SKRectI(
-                        (int)region.Left, (int)region.Top,
-                        (int)region.Right, (int)region.Bottom));
-                    var scaled = RMath.CreateLowResImage(snapshot, RMath.Clamp(quality, 0.01f, 1f), SkiaDirectCompositionContext.SamplingOptions);
+                    target.Canvas.Clear(SKColors.Transparent);
+                    target.Canvas.DrawImage(snapshot, SKRect.Create(src.Left, src.Top, src.Width, src.Height), SKRect.Create(0, 0, w, h),
+                        SkiaDirectCompositionContext.SamplingOptions, null);
 
-                    return scaled;
+                    return target.Snapshot();
                 }
                 catch (Exception ex)
                 {
@@ -513,7 +571,7 @@ namespace FenUISharp
         public FAdditionalSurface CreateAdditional(SKImageInfo info)
         {
             var parts = CreateAdditionalParts(info);
-            var additionalSurface = new FAdditionalSurface(parts.Item1, parts.Item2, parts.Item3, parts.Item4, info);
+            var additionalSurface = new FAdditionalSurface(parts.Item1, parts.Item2, parts.Item3, parts.Item4, info) { Owner = this };
             _additionalSurfaces.Add(additionalSurface);
             return additionalSurface;
         }
@@ -602,8 +660,7 @@ namespace FenUISharp
         {
             if (!surface._disposed)
                 surface.Dispose();
-            _additionalSurfaces.Remove(surface);
-            FLogger.Log("Addi:" + _additionalSurfaces.Count);
+            _additionalSurfaces?.Remove(surface);
         }
 
         private bool _isDisposed;
@@ -652,6 +709,14 @@ namespace FenUISharp
                 {
                     if (SkiaDirectCompositionContext.IsDeviceValid())
                     {
+                        try
+                        {
+                            grContext.Submit(true);
+                            grContext.PurgeUnlockedResources(false);
+                            grContext.AbandonContext(true);
+                        }
+                        catch (Exception ex) { FLogger.Error($"Failed to release GRContext resources: {ex.Message}"); }
+
                         try { grContext.Dispose(); }
                         catch { SkiaDirectCompositionContext.DisposeGrContextSafely(grContext, _backendContext); }
                     }

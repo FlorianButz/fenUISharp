@@ -161,7 +161,7 @@ namespace FenUISharp.Behavior.RuntimeEffects
 
                 var scaleMatrix = SKMatrix.CreateScale(blurQuality, blurQuality);
                 using var scaleFilter = SKImageFilter.CreateMatrix(scaleMatrix);
-                var blurFilter = SKImageFilter.CreateBlur(blurRadius, blurRadius, scaleFilter);
+                using var blurFilter = SKImageFilter.CreateBlur(blurRadius, blurRadius, scaleFilter);
                 var inverseScaleMatrix = SKMatrix.CreateScale(1f / blurQuality, 1f / blurQuality);
                 using var inverseScaleFilter = SKImageFilter.CreateMatrix(inverseScaleMatrix, SKSamplingOptions.Default, blurFilter);
 
@@ -217,7 +217,7 @@ namespace FenUISharp.Behavior.RuntimeEffects
 
             if (dropShadow.radius != 0 && dropShadow.color.Alpha != 0)
             {
-                var dropShadowFilter = SKImageFilter.CreateDropShadow(dropShadow.offset.x, dropShadow.offset.y, dropShadow.radius, dropShadow.radius, dropShadow.color);
+                using var dropShadowFilter = SKImageFilter.CreateDropShadow(dropShadow.offset.x, dropShadow.offset.y, dropShadow.radius, dropShadow.radius, dropShadow.color);
 
                 if (paint.ImageFilter == null) paint.ImageFilter = dropShadowFilter;
                 else

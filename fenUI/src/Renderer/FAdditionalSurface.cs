@@ -15,6 +15,8 @@ namespace FenUISharp
 
         internal bool _disposed;
 
+        internal WindowRenderResources? Owner { get; init; }
+
         public FAdditionalSurface(
             SKSurface s,
             ID3D12Resource d,
@@ -43,7 +45,14 @@ namespace FenUISharp
 
             ReleaseTextures();
 
-            var parts = FContext.GetCurrentWindowResources()!.CreateAdditionalParts(Info);
+            var resources = Owner ?? FContext.GetCurrentWindowResources();
+            if (resources == null)
+            {
+                FLogger.Error("Trying to rebuild surface without window resources.");
+                return;
+            }
+
+            var parts = resources.CreateAdditionalParts(Info);
             SkiaSurface = parts.Item1;
             Texture = parts.Item2;
             ResourceInfo = parts.Item3;
@@ -76,12 +85,14 @@ namespace FenUISharp
             ReleaseTextures();
             FResourceCounter.surfaceCount--;
 
-            try { FContext.GetCurrentWindowResources()?.DisposeSurface(this); }
+            try { (Owner ?? FContext.GetCurrentWindowResources())?.DisposeSurface(this); }
             catch { }
         }
 
         private void ReleaseTextures()
         {
+            if (SkiaSurface == null && Texture == null) return;
+
             SkiaSurface?.Dispose();
             SkiaSurface = null!;
 

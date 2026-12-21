@@ -31,7 +31,10 @@ namespace FenUISharp.Objects.Text.Rendering
                 backgroundPaint.Color = glyph.Style.BackgroundColor();
                 fontPaint.Color = glyph.Style.Color();
 
-                canvas.Scale(glyph.Scale.Width, glyph.Scale.Height, glyph.Position.X + glyph.Bounds.Width * glyph.Anchor.X / 2, glyph.Position.Y + -glyph.Bounds.Height * glyph.Anchor.Y / 2);
+                float pivotX = glyph.Position.X + glyph.Bounds.Width * glyph.Anchor.X / 2;
+                float pivotY = glyph.Position.Y + -glyph.Bounds.Height * glyph.Anchor.Y / 2;
+                canvas.Scale(glyph.Scale.Width, glyph.Scale.Height, pivotX, pivotY);
+                if (glyph.Rotation != 0) canvas.RotateDegrees(glyph.Rotation, pivotX, pivotY);
 
                 // Batching together backgrounds with same color
                 // Test if should draw text background

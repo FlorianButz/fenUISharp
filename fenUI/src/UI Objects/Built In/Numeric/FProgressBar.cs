@@ -1,3 +1,4 @@
+using FenUISharp.RuntimeEffects;
 using FenUISharp.Mathematics;
 using FenUISharp.States;
 using FenUISharp.Themes;
@@ -152,10 +153,9 @@ namespace FenUISharp.Objects
                         }
                     ";
 
-                    var effect = SKRuntimeEffect.CreateShader(sksl, out var errorText);
-                    if (effect == null) throw new Exception(errorText);
+                    var effect = RuntimeEffectCache.GetShader(sksl) ?? throw new Exception("Shader compilation failed.");
 
-                    var uniforms = new SKRuntimeEffectUniforms(effect);
+                    using var uniforms = new SKRuntimeEffectUniforms(effect);
                     uniforms["iResolution"] = new SKPoint(rect.Width, rect.Height);
                     uniforms["iTime"] = (float)time;
                     uniforms["iRepeat"] = (float)IndeterminateLinesRepeat;

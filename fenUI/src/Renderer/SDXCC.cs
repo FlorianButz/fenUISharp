@@ -9,6 +9,16 @@ namespace FenUISharp
     {
         public static SKSamplingOptions SamplingOptions => new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear);
 
+        public static GRContext CreateGrContext(GRD3DBackendContext backendContext)
+        {
+            FLogger.Log("Creating Skia D3D GRContext...");
+            var grContext = GRContext.CreateDirect3D(backendContext);
+            if (grContext == null)
+                throw new Exception("Failed to create Skia D3D GRContext");
+
+            return grContext;
+        }
+
         public static GRContext CreateGrContext(ID3D12CommandQueue commandQueue)
         {
             var dxcc = DirectCompositionContext.Instance;

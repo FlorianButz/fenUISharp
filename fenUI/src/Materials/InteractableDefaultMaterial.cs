@@ -57,13 +57,14 @@ namespace FenUISharp.Materials
             // Highlight on Top Edge
             {
                 paint.IsAntialias = true;
-                paint.Shader = SKShader.CreateLinearGradient(
+                using var gradient = SKShader.CreateLinearGradient(
                     new SKPoint(bounds.Left, bounds.Top),
                     new SKPoint(bounds.Left, bounds.Top + 4f),
                     new SKColor[] { HightlightColor(), SKColors.Transparent },
                     new float[] { 0.0f, 0.4f },
                     SKShaderTileMode.Clamp
                 );
+                paint.Shader = gradient;
 
                 targetCanvas.DrawPath(path, paint);
             }
@@ -80,13 +81,14 @@ namespace FenUISharp.Materials
             // Inner Shadow
             {
                 paint.IsAntialias = true;
-                paint.Shader = SKShader.CreateLinearGradient(
+                using var innerGradient = SKShader.CreateLinearGradient(
                     new SKPoint(bounds.Left, bounds.Bottom),
                     new SKPoint(bounds.Left, bounds.Top + 4f),
                     new SKColor[] { FContext.GetCurrentWindow().WindowThemeManager.CurrentTheme.Shadow, SKColors.Transparent },
                     new float[] { 0f, 1f },
                     SKShaderTileMode.Clamp
                 );
+                paint.Shader = innerGradient;
 
                 targetCanvas.DrawPath(path, paint);
             }

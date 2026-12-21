@@ -11,6 +11,7 @@ namespace FenUISharp.Objects.Text
 
         public SKPoint Anchor { get; set; }
         public SKSize Scale { get; set; }
+        public float Rotation { get; set; } = 0;
         public TextStyle Style { get; set; }
 
         public SKRect Bounds => SKRect.Create(Position.X - Size.Width / 2, Position.Y - Size.Height, Size.Width, Size.Height);

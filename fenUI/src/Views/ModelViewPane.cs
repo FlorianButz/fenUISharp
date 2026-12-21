@@ -103,14 +103,22 @@ namespace FenUISharp.Objects
             if (_model == null) return;
 
             _model.OnViewDestroyed();
-            _modelItems?.ForEach(x => x.Dispose());
+            _modelItems?.ForEach(x => { if (!x.IsDisposed) x.Dispose(); });
             _modelItems?.Clear();
+            _modelItems = null;
+
+            if (FContext.IsValidContext())
+                FContext.GetCurrentWindow().RenderResources?.RequestTrim();
         }
 
         protected override void OnDispose()
         {
             base.OnDispose();
             DisposeItems();
+
+            OnAnimationValueUpdated = null;
+            OnAnimationComplete = null;
+            _model = null;
         }
     }
 }

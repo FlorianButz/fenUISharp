@@ -1,3 +1,4 @@
+using FenUISharp.RuntimeEffects;
 using FenUISharp.Logging;
 using FenUISharp.Mathematics;
 using SkiaSharp;
@@ -42,10 +43,9 @@ namespace FenUISharp.Objects
                 }
             ";
 
-            SKRuntimeEffect effect = SKRuntimeEffect.CreateShader(sksl, out var err);
-            if (effect == null) FLogger.Error($"Shader compilation failed: {err}");
+            var effect = RuntimeEffectCache.GetShader(sksl);
 
-            var uniforms = new SKRuntimeEffectUniforms(effect);
+            using var uniforms = new SKRuntimeEffectUniforms(effect);
             uniforms["iResolution"] = new float[] { rect.Width, rect.Height };
             uniforms["iOffset"] = new float[] { rect.Left - Shape.SurfaceDrawRect.Left, rect.Top - Shape.SurfaceDrawRect.Top };
 
@@ -57,7 +57,8 @@ namespace FenUISharp.Objects
             canvas.DrawRoundRect(barRoundRect, paint);
             paint.ImageFilter = null;
 
-            paint.Shader = effect?.ToShader(uniforms);
+            using var effectShader = effect?.ToShader(uniforms);
+            paint.Shader = effectShader;
 
             canvas.DrawRoundRect(barRoundRect, paint);
 

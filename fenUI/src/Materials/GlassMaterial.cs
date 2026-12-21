@@ -1,6 +1,7 @@
 using FenUISharp.Logging;
 using FenUISharp.Mathematics;
 using FenUISharp.Objects;
+using FenUISharp.RuntimeEffects;
 using SkiaSharp;
 
 namespace FenUISharp.Materials
@@ -215,14 +216,11 @@ namespace FenUISharp.Materials
                 }
             ";
 
-            var effect = SKRuntimeEffect.CreateShader(sksl, out var err);
+            var effect = RuntimeEffectCache.GetShader(sksl);
             if (effect == null)
-            {
-                FLogger.Error($"Shader compilation failed: {err}");
                 return;
-            }
 
-            var uniforms = new SKRuntimeEffectUniforms(effect);
+            using var uniforms = new SKRuntimeEffectUniforms(effect);
             uniforms["iBaseMix"] = new float[] { (float)BaseColor().Red / 255f, (float)BaseColor().Green / 255f, (float)BaseColor().Blue / 255f };
             uniforms["iResolution"] = new float[] { pathBounds.Width, pathBounds.Height };
             uniforms["iOff"] = new float[] { (float)-caller.Padding.CachedValue, (float)-caller.Padding.CachedValue };
@@ -234,7 +232,7 @@ namespace FenUISharp.Materials
             uniforms["iFalloffPower"] = (float)FalloffPower();
             uniforms["iScale"] = new float[] { (float)ScaleInput().x, (float)ScaleInput().y };
 
-            var children = new SKRuntimeEffectChildren(effect);
+            using var children = new SKRuntimeEffectChildren(effect);
             children["contentShader"] = displacementMap;
             children["grabPass"] = grabPassShader;
 
