@@ -16,10 +16,15 @@ namespace FenUISharp.Objects
         private bool _contentDirty;
         private int _initialSaveCount;
 
-        private int padding = 0;
-        private float quality = 1;
+        // Everything in pixels of the surface. The padding is a whole number, so the content starts exactly on a pixel
+        private SKPoint quality = new(1, 1);
+        private SKPointI pixelPadding;
 
         public bool LockInvalidation { get; set; } = false;
+
+        /// <summary>
+        /// Always draws a snapshot of the surface at its exact position, even if the object isn't moving. Otherwise that only happens during animations
+        /// </summary>
         public bool UseSnapshotBlit { get; set; } = false;
 
         private readonly object _drawLock = new();
@@ -63,8 +68,8 @@ namespace FenUISharp.Objects
         {
             // Everything the draw action changes on the canvas can be reverted to this state if the surface is used again
             _initialSaveCount = surface.Canvas.Save();
-            surface.Canvas.Scale(quality, quality);
-            surface.Canvas.Translate(padding, padding);
+            surface.Canvas.Translate(pixelPadding.X, pixelPadding.Y);
+            surface.Canvas.Scale(quality.X, quality.Y);
         }
 
         /// <summary>
@@ -129,28 +134,62 @@ namespace FenUISharp.Objects
                     _cachedSnapshot?.Dispose();
                     _cachedSnapshot = null;
 
-                    if (UseSnapshotBlit || FenUI.Flags.Contains("force_snapshotblit"))
-                        _cachedSnapshot = surface?.Snapshot();
-
                     return surface;
                 }
             }
         }
 
-        public void DrawFullChainToTarget(SKCanvas target, SKRect targetRect, SKPaint paint, PostProcessChain? effectChain = null)
+        /// <summary>
+        /// Draws the surface to the origin of the target's current matrix
+        /// </summary>
+        /// <param name="isMoving">Positions the surface at fractions of a pixel. If false, it is aligned to the pixels of the target if possible</param>
+        public void DrawFullChainToTarget(SKCanvas target, SKRect targetRect, SKPaint paint, PostProcessChain? effectChain = null, bool isMoving = false)
         {
             // Rendering offscreen
             Draw(effectChain);
 
-            // Draw to screen
-            if (_cachedSnapshot != null) 
+            if (_cachedSurface == null || !_cachedSurface.IsValid()) return;
+
+            var info = _cachedSurface.Info;
+            var matrix = target.TotalMatrix;
+            float scaleX = matrix.ScaleX / quality.X, scaleY = matrix.ScaleY / quality.Y; // Pixels on screen per pixel of the surface
+            bool alwaysExact = UseSnapshotBlit || FenUI.Flags.Contains("force_snapshotblit");
+
+            // The surface can be up to a pixel off because its size was rounded
+            bool isSameSize = Transform.IsAxisAligned(matrix)
+                && MathF.Abs(scaleX - 1) * info.Width < 0.75f && MathF.Abs(scaleY - 1) * info.Height < 0.75f;
+
+            float x = Transform.RoundToPixel(matrix.TransX), y = Transform.RoundToPixel(matrix.TransY);
+            bool isOnPixel = MathF.Abs(x - matrix.TransX) < 0.02f && MathF.Abs(y - matrix.TransY) < 0.02f;
+
+            if (isSameSize && (isOnPixel || (!isMoving && !alwaysExact)))
             {
-                target.DrawImage(_cachedSnapshot, targetRect, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear), paint);
+                // Copies the pixels as they are
+                int save = target.Save();
+                target.SetMatrix(SKMatrix.Identity);
+                target.DrawSurface(_cachedSurface.SkiaSurface, new SKPoint(x - pixelPadding.X, y - pixelPadding.Y), paint);
+                target.RestoreToCount(save);
+
+                if (!isMoving && !alwaysExact)
+                {
+                    _cachedSnapshot?.Dispose();
+                    _cachedSnapshot = null;
+                }
+                return;
             }
-            else if (_cachedSurface != null && _cachedSurface.IsValid())
-            {
-                target.DrawSurface(_cachedSurface.SkiaSurface, new SKPoint(targetRect.Left, targetRect.Top), paint);
-            }
+
+            // The snapshot is a copy of the texture, so it's only created if it's actually needed
+            _cachedSnapshot ??= _cachedSurface.SkiaSurface.Snapshot();
+
+            // A cubic filter keeps most of the sharpness between two pixels, so moving text doesn't flicker between sharp and blurry
+            float minScale = MathF.Min(MathF.Abs(scaleX), MathF.Abs(scaleY));
+            var sampling = Transform.IsAxisAligned(matrix) && minScale < 0.7f
+                ? new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear)
+                : new SKSamplingOptions(SKCubicResampler.CatmullRom);
+
+            target.DrawImage(_cachedSnapshot, SKRect.Create(
+                -pixelPadding.X / quality.X, -pixelPadding.Y / quality.Y,
+                info.Width / quality.X, info.Height / quality.Y), sampling, paint);
         }
 
         public static (SKPoint scale, SKPoint offset) GetTransformationsForTargetRect(
@@ -197,21 +236,30 @@ namespace FenUISharp.Objects
         }
 
         public void InvalidateSurface(SKRect dimensions, float quality, int padding)
+            => InvalidateSurface(dimensions, new Vector2(quality, quality), padding, false);
+
+        /// <param name="roundSize">Changes the scale slightly, so the content covers a whole number of pixels</param>
+        internal void InvalidateSurface(SKRect dimensions, Vector2 scale, int padding, bool roundSize)
         {
             lock (_drawLock)
             {
                 if (LockInvalidation) return;
 
-                quality = RMath.Clamp(quality, 0.01f, 4f);
-
                 float w = Math.Max(0, dimensions.Width);
                 float h = Math.Max(0, dimensions.Height);
-                int width = (int)((w + padding * 2) * quality);
-                int height = (int)((h + padding * 2) * quality);
-                if (width <= 0) width = 1;
-                if (height <= 0) height = 1;
-                this.padding = padding;
-                this.quality = quality;
+                float qualityX = RMath.Clamp(scale.x, 0.01f, 8f), qualityY = RMath.Clamp(scale.y, 0.01f, 8f);
+
+                if (roundSize)
+                {
+                    if (w * qualityX >= 1) qualityX = MathF.Round(w * qualityX) / w;
+                    if (h * qualityY >= 1) qualityY = MathF.Round(h * qualityY) / h;
+                }
+
+                quality = new(qualityX, qualityY);
+                pixelPadding = new((int)MathF.Ceiling(padding * qualityX - 0.01f), (int)MathF.Ceiling(padding * qualityY - 0.01f));
+
+                int width = Math.Max(1, (int)MathF.Ceiling(w * qualityX - 0.01f) + pixelPadding.X * 2);
+                int height = Math.Max(1, (int)MathF.Ceiling(h * qualityY - 0.01f) + pixelPadding.Y * 2);
 
                 _cachedImageInfo = new SKImageInfo(width, height);
                 _contentDirty = true;

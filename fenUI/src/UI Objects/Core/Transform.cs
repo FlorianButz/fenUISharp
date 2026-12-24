@@ -92,11 +92,6 @@ namespace FenUISharp.Objects
             var layoutSize = Owner?.Layout.ApplyLayoutToSize(Owner.Transform.Size.CachedValue);
             Pivot = new((layoutSize ?? new()).x * Anchor.CachedValue.x, (layoutSize ?? new()).y * Anchor.CachedValue.y);
 
-            if (SnapPositionToPixelGrid.CachedValue)
-                Position = new(MathF.Round(Position.x), MathF.Round(Position.y));
-            if (SnapPositionToPixelGrid.CachedValue)
-                Pivot = new(MathF.Round(Pivot.x), MathF.Round(Pivot.y));
-
             // Apply to matrix
             matrix = SKMatrix.Concat(matrix, SKMatrix.CreateTranslation(Position.x, Position.y));
             matrix = SKMatrix.Concat(matrix, SKMatrix.CreateRotationDegrees(Rotation.CachedValue, Pivot.x, Pivot.y));
@@ -105,7 +100,110 @@ namespace FenUISharp.Objects
             // Cache matrices
             DrawMatrix = matrix;
             RecursiveDrawMatrix = GetRecursiveDrawMatrix();
+
+            TrackMotion(RecursiveDrawMatrix);
+            if (!IsMoving && SnapPositionToPixelGrid.CachedValue) SnapToPixels();
         }
+
+        #region Pixel grid
+
+        // Milliseconds without a change until an object counts as resting
+        private const double RestDelay = 120;
+
+        // A layout change or a jump takes one or two updates. Only what keeps changing is an animation
+        private const int MovingAfterChanges = 3;
+
+        private SKMatrix _lastMatrix;
+        private DateTime _lastChange;
+        private int _changes;
+
+        /// <summary>
+        /// True while the object is animated on screen, no matter if by itself or by a parent. It is placed at fractions of a pixel
+        /// then, which is smooth but slightly soft. As soon as it rests, it is aligned to the pixels of the screen
+        /// </summary>
+        public bool IsMoving { get; private set; }
+
+        /// <summary>
+        /// No change for a short time, and not only between two steps of an animation
+        /// </summary>
+        internal bool IsResting { get; private set; }
+
+        private void TrackMotion(SKMatrix matrix)
+        {
+            var last = _lastMatrix;
+            if (MathF.Abs(matrix.TransX - last.TransX) < 0.001f && MathF.Abs(matrix.TransY - last.TransY) < 0.001f &&
+                MathF.Abs(matrix.ScaleX - last.ScaleX) < 0.00001f && MathF.Abs(matrix.ScaleY - last.ScaleY) < 0.00001f &&
+                MathF.Abs(matrix.SkewX - last.SkewX) < 0.00001f && MathF.Abs(matrix.SkewY - last.SkewY) < 0.00001f) return;
+
+            _lastMatrix = matrix;
+            IsResting = false;
+
+            var now = FContext.frameStartTime;
+            if (now == _lastChange) return; // Several updates in the same frame
+
+            double gap = (now - _lastChange).TotalMilliseconds;
+            _changes = gap >= 0 && gap < RestDelay ? _changes + 1 : 1;
+            _lastChange = now;
+            if (_changes >= MovingAfterChanges) IsMoving = true;
+        }
+
+        /// <summary>
+        /// Returns true once if the object just came to rest
+        /// </summary>
+        internal bool UpdateRest()
+        {
+            if (IsResting) return false;
+
+            double gap = (FContext.frameStartTime - _lastChange).TotalMilliseconds;
+            if (gap >= 0 && gap < RestDelay) return false;
+
+            IsResting = true;
+            IsMoving = false;
+            _changes = 0;
+            return true;
+        }
+
+        // Slightly less than a half, so equal positions don't end up on different pixels because of rounding errors
+        internal static float RoundToPixel(float value) => MathF.Floor(value + 0.498f);
+
+        internal static bool IsAxisAligned(SKMatrix m)
+            => MathF.Abs(m.SkewX) < 0.00001f && MathF.Abs(m.SkewY) < 0.00001f && m.Persp0 == 0 && m.Persp1 == 0 && m.ScaleX > 0 && m.ScaleY > 0;
+
+        private void SnapToPixels()
+        {
+            var global = RecursiveDrawMatrix;
+            var local = DrawMatrix;
+            if (!IsAxisAligned(global) || !IsAxisAligned(local)) return;
+
+            float x = RoundToPixel(global.TransX), y = RoundToPixel(global.TransY);
+            Vector2 offset = new((x - global.TransX) * local.ScaleX / global.ScaleX, (y - global.TransY) * local.ScaleY / global.ScaleY);
+
+            local.TransX += offset.x;
+            local.TransY += offset.y;
+            global.TransX = x;
+            global.TransY = y;
+
+            Position += offset;
+            DrawMatrix = local;
+            RecursiveDrawMatrix = global;
+        }
+
+        /// <summary>
+        /// The scale on screen without the scale of the window itself, which is part of the quality already
+        /// </summary>
+        internal Vector2 GetContentScale()
+        {
+            if (Owner?.Parent == null || !IsAxisAligned(RecursiveDrawMatrix)) return Vector2.One;
+
+            var root = Owner.Parent;
+            while (root.Parent != null) root = root.Parent;
+
+            var scale = root.Transform.DrawMatrix;
+            if (scale.ScaleX <= 0 || scale.ScaleY <= 0) return Vector2.One;
+            return new(RecursiveDrawMatrix.ScaleX / scale.ScaleX, RecursiveDrawMatrix.ScaleY / scale.ScaleY);
+        }
+
+        #endregion
 
         private bool HasAnyRotationOrScaleInternal()
         {

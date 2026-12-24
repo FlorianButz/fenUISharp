@@ -167,13 +167,23 @@ namespace FenUISharp.Objects.Text.Layout
                     Character = c,
                     Width = charWidth,
                     CharacterSpacing = part.CharacterSpacing,
+                    Kerning = GetKerning(line, c, font, part.Style),
                     Font = font, // Store the resolved font
                     Style = part.Style
                 };
 
                 line.Characters.Add(layoutChar);
-                line.Width += charWidth + part.CharacterSpacing;
+                line.Width += layoutChar.Kerning + charWidth + part.CharacterSpacing;
             }
+        }
+
+        private static float GetKerning(LayoutLine line, char c, SKFont font, TextStyle style)
+        {
+            if (line.Characters.Count == 0) return 0;
+
+            var previous = line.Characters[^1];
+            if (previous.Font.Typeface.Handle != font.Typeface.Handle || previous.Style.FontSize != style.FontSize) return 0;
+            return FontKerning.Get(font.Typeface, previous.Character, c, style.FontSize);
         }
 
         private void AddWordCharacterByCharacter(List<LayoutLine> lines, string word, Model.FTypeface typeface, 
@@ -221,11 +231,12 @@ namespace FenUISharp.Objects.Text.Layout
                     Character = c,
                     Width = charWidth,
                     CharacterSpacing = part.CharacterSpacing,
+                    Kerning = GetKerning(currentLine, c, font, part.Style),
                     Font = font,
                     Style = part.Style
                 };
                 currentLine.Characters.Add(layoutChar);
-                currentLine.Width += charWidth + part.CharacterSpacing;
+                currentLine.Width += layoutChar.Kerning + charWidth + part.CharacterSpacing;
             }
         }
 
@@ -242,7 +253,7 @@ namespace FenUISharp.Objects.Text.Layout
             while (line.Characters.Count > 0 && line.Width + ellipsisWidth > maxWidth)
             {
                 var lastChar = line.Characters[^1];
-                line.Width -= lastChar.Width + lastChar.CharacterSpacing;
+                line.Width -= lastChar.Kerning + lastChar.Width + lastChar.CharacterSpacing;
                 line.Characters.RemoveAt(line.Characters.Count - 1);
             }
 
@@ -261,6 +272,8 @@ namespace FenUISharp.Objects.Text.Layout
         private float MeasureStringWidth(string text, Model.FTypeface typeface, TextSpan part)
         {
             float width = 0;
+            char previous = '\0';
+            IntPtr previousTypeface = 0;
             foreach (char c in text)
             {
                 if (c != '\n' && c != '\r')
@@ -268,6 +281,9 @@ namespace FenUISharp.Objects.Text.Layout
                     // Resolve font per char to get accurate measurement
                     using var font = TextRenderer.CreateFont(c, typeface, part.Style);
                     width += font.MeasureText(c.ToString()) + part.CharacterSpacing;
+                    if (previousTypeface == font.Typeface.Handle) width += FontKerning.Get(font.Typeface, previous, c, part.Style.FontSize);
+                    previous = c;
+                    previousTypeface = font.Typeface.Handle;
                 }
             }
             return width;
@@ -297,6 +313,7 @@ namespace FenUISharp.Objects.Text.Layout
                 
                 foreach (var layoutChar in line.Characters)
                 {
+                    currentX += layoutChar.Kerning;
                     float charHalfWidth = layoutChar.Width / 2;
                     float spacingHalf = layoutChar.CharacterSpacing / 2;
                     
@@ -364,6 +381,7 @@ namespace FenUISharp.Objects.Text.Layout
             public char Character { get; set; }
             public float Width { get; set; }
             public float CharacterSpacing { get; set; }
+            public float Kerning { get; set; } // Distance to the previous character
             public SKFont Font { get; set; }
             public TextStyle Style { get; set; }
         }

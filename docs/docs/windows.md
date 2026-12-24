@@ -1,6 +1,6 @@
 # Windows
 
-FenUI provides three window types, each built on DirectComposition for hardware-accelerated rendering.
+FenUI provides four window types, each built on DirectComposition for hardware-accelerated rendering.
 
 ## FNativeWindow
 
@@ -33,6 +33,41 @@ Hit test modes:
 - `Passthrough` - Mouse passes through entirely.
 - `Partial` - Some areas are clickable. (Interactable UIObjects)
 - `Always` - Window always receives input. (Blocking)
+
+## FPanelWindow
+
+A window without a system border: a rounded panel with the blurred desktop behind it. Useful for independent windows of a fixed size, like settings. It comes with a title, a close and a minimize button, and can be dragged everywhere except for its controls.
+
+```csharp
+FPanelWindow settings = FPanelWindow.Open(() =>
+{
+    // Runs on the thread of the new window
+    var window = new FPanelWindow("Settings", "myAppSettings", panelSize: new(420, 520));
+    window.Properties.HideWindowOnClose = true; // Keep it, so it can be shown again
+    window.WithView(new SettingsView());
+    return window;
+});
+
+settings.Show();
+```
+
+The view is a normal `View` and has the same layout as in an `FNativeWindow`: it fills the whole area below the title bar, without any inset, and is clipped to the rounded corners. So the same view works in both. Everything it returns from `Create()` ends up inside of the panel. Set `ContentPadding` if you want an inset.
+
+| Member | Description |
+|----------|-------------|
+| `Open(create)` | Runs the window on its own background thread. Not needed if you call `BeginWindowLoop()` yourself |
+| `Show()` / `Hide()` / `Minimize()` / `Close()` | Can be called from any thread. `Show()` also restores a minimized window |
+| `IsAlive` / `IsMinimized` | A window that isn't alive anymore can't be shown again |
+| `PanelSize` | Size of the panel in logical pixels, can be changed at any time |
+| `Panel` | The `FBackdropPanel`, e.g. to change the tint or blur. Available as soon as the view is created |
+| `CornerRadius`, `TitleBarHeight`, `ContentPadding` | Layout, set them when creating the window |
+| `ShowTitle`, `ShowCloseButton`, `ShowMinimizeButton` | Parts of the title bar, set them when creating the window |
+| `CloseOnEscape` | Off by default |
+
+- The window has its own thread. Use `mainWindow.LogicDispatcher.Invoke(...)` to change something in another window.
+- It can't be resized by the user, maximized or snapped. Use an `FNativeWindow` for that.
+- Without desktop blur (Windows 10, or transparency effects turned off) the panel has a solid color.
+- For a panel that belongs to a single control, and closes with it, use [FPopoutWindow](docs/components/panels.md).
 
 ## FOverlayWindow
 

@@ -1,3 +1,5 @@
+using FenUISharp.Objects.Text.Rendering;
+using FenUISharp.Objects.Text;
 using System.Text;
 using SkiaSharp;
 
@@ -121,7 +123,26 @@ namespace FenUISharp.Objects.Menus
         }
 
         private static SKFont CreateFont(SKTypeface tf, float size)
-            => new(tf, size) { Subpixel = true, Edging = SKFontEdging.SubpixelAntialias, Hinting = SKFontHinting.Slight };
+            => new(tf, size) { Subpixel = true, Edging = SKFontEdging.Antialias, Hinting = SKFontHinting.Slight };
+
+        // Kerned positions of all glyphs, and the total width
+        private static (ushort[] glyphs, SKPoint[] positions, float width) Place(string text, SKFont font)
+        {
+            var glyphs = font.GetGlyphs(text);
+            var positions = font.GetGlyphPositions(glyphs);
+            float width = font.MeasureText(glyphs);
+
+            // Not possible with surrogate pairs, those are emojis most of the time anyway
+            if (glyphs.Length != text.Length) return (glyphs, positions, width);
+
+            float offset = 0;
+            for (int i = 1; i < glyphs.Length; i++)
+            {
+                offset += FontKerning.Get(font.Typeface, text[i - 1], text[i], font.Size);
+                positions[i].X += offset;
+            }
+            return (glyphs, positions, width + offset);
+        }
 
         public static float Measure(string text, FContextMenuStyle style, float size, SKFontStyleWeight weight = SKFontStyleWeight.Normal)
         {
@@ -131,7 +152,7 @@ namespace FenUISharp.Objects.Menus
             foreach (var run in GetRuns(text, style, weight))
             {
                 using var font = CreateFont(run.Typeface, size);
-                width += font.MeasureText(run.Text);
+                width += Place(run.Text, font).width;
             }
             return width;
         }
@@ -169,11 +190,17 @@ namespace FenUISharp.Objects.Menus
             float baseline = MathF.Round(centerY - (metrics.Ascent + metrics.Descent) / 2f);
 
             using var paint = new SKPaint { Color = color, IsAntialias = true };
+            TextRenderer.ApplyWeight(paint, canvas.TotalMatrix.ScaleX);
             foreach (var run in runs)
             {
                 using var font = CreateFont(run.Typeface, size);
-                canvas.DrawText(run.Text, x, baseline, SKTextAlign.Left, font, paint);
-                x += font.MeasureText(run.Text);
+                var (glyphs, positions, width) = Place(run.Text, font);
+
+                using var builder = new SKTextBlobBuilder();
+                builder.AddPositionedRun(glyphs, font, positions);
+                using var blob = builder.Build();
+                if (blob != null) canvas.DrawText(blob, x, baseline, paint);
+                x += width;
             }
         }
     }

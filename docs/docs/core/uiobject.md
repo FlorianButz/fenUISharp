@@ -173,8 +173,22 @@ objectSurface.DrawFullChainToTarget(canvas, targetRect, paint, effectChain);
 The CachedSurface is entirely handled by the UIObject and should not be touched unless necessary.
 
 The render quality can be adjusted per-object via the `Quality` state (0.01 to 4.0). 
-When the `UseSnapshotBlit` flag is set (automatically when there is rotation/scale), the surface uses a snapshot-based blit path to avoid filtering and aliasing issues.
-The surface optimization can be disabled entirely (if the side effects still occur) by flipping the `SurfaceBlitFallback` inside `UIObject` to false.
+
+## Sharpness and Movement
+
+Objects are placed differently depending on whether they move:
+
+- **At rest**, the surface is aligned to the pixels of the screen, at any DPI and window scale. An object that rests at another scale (like a hovered button) is rendered again in that size.
+- **While moving**, the surface is drawn at its exact position between two pixels, so slow animations don't jump from pixel to pixel. `Transform.IsMoving` tells which one is used. About 120 ms after the last change the object counts as resting.
+
+| Setting | Effect |
+|----------|-------------|
+| `Transform.SnapPositionToPixelGrid` | Also aligns the position itself at rest, including children, clipping and backdrops. On by default for panels, buttons and text |
+| `SurfaceBlitFallback = false` | The surface is always drawn at its exact position, even at rest |
+| `TextRenderer.DarkTextWeight` | Makes dark text slightly bolder, since it looks thinner than light text. In pixels, 0 turns it off |
+
+To keep text and icons sharp, use whole numbers for positions and sizes, and provide icons at least as large as they are displayed.
+When an object moves or is rotated, a snapshot of the surface is drawn with filtering. At rest its pixels are copied as they are. Setting `SurfaceBlitFallback` to false always uses the snapshot.
 
 ## Lifecycle
 

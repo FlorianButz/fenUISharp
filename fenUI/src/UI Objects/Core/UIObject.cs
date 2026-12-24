@@ -190,6 +190,41 @@ namespace FenUISharp.Objects
             Invalidate(Invalidation.All);
         }
 
+        // The scale the surface is rendered with, additional to the quality
+        private Vector2 _rasterScale = Vector2.One;
+
+        /// <summary>
+        /// Stretches the surface by less than a pixel if necessary, so the right and bottom edges of a panel are as sharp as the others
+        /// </summary>
+        protected virtual bool SnapSizeToPixelGrid => Transform.SnapPositionToPixelGrid.CachedValue;
+
+        private void InvalidateObjectSurface()
+            => ObjectSurface.InvalidateSurface(Shape.LocalBounds, GlobalQuality * _rasterScale, Padding.CachedValue, SnapSizeToPixelGrid);
+
+        /// <summary>
+        /// Objects that rest at a different scale (e.g. hovered buttons) are rendered again in that size, instead of showing
+        /// a scaled image of the original. Animations keep the image, unless it gets a lot larger. Returns true if it changed
+        /// </summary>
+        private bool UpdateRasterScale()
+        {
+            if (Transform is { IsResting: false, IsMoving: false }) return false;
+
+            var scale = Transform.GetContentScale();
+            if (Transform.IsMoving)
+            {
+                if (scale.x < _rasterScale.x * 1.2f && scale.y < _rasterScale.y * 1.2f) return false;
+                scale = new(MathF.Max(1, scale.x), MathF.Max(1, scale.y));
+            }
+
+            // Way larger than the window otherwise
+            float maxScale = 4096 / MathF.Max(1, MathF.Max(Shape.LocalBounds.Width, Shape.LocalBounds.Height) * GlobalQuality);
+            scale = new(RMath.Clamp(scale.x, 0.1f, MathF.Max(1, maxScale)), RMath.Clamp(scale.y, 0.1f, MathF.Max(1, maxScale)));
+
+            if (MathF.Abs(scale.x - _rasterScale.x) < 0.0005f && MathF.Abs(scale.y - _rasterScale.y) < 0.0005f) return false;
+            _rasterScale = scale;
+            return true;
+        }
+
         private bool _insideParent = true;
         internal bool IsInsideParent => !DisableWhenOutOfParentBounds || _insideParent;
 
@@ -200,7 +235,7 @@ namespace FenUISharp.Objects
         {
             // Backdrop components draw directly to the window, only materials keep a copy
             if (BackdropReach != null)
-                ObjectSurface.InvalidateSurface(Shape.LocalBounds, GlobalQuality, Padding.CachedValue);
+                InvalidateObjectSurface();
         }
 
         public void CheckIfInsideParent()
@@ -425,6 +460,11 @@ namespace FenUISharp.Objects
                 Update();
             }
 
+            // Aligns the object to the pixels again after it moved
+            bool wasMoving = Transform.IsMoving;
+            if (Transform.UpdateRest() && (wasMoving || Transform.GetContentScale() != _rasterScale))
+                Invalidate(Invalidation.TransformDirty);
+
             // Check for transform/layout/surface rebuild
             if (InvalidationState.HasFlag(Invalidation.TransformDirty) || InvalidationState.HasFlag(Invalidation.LayoutDirty) || InvalidationState.HasFlag(Invalidation.SurfaceDirty))
             {
@@ -435,7 +475,7 @@ namespace FenUISharp.Objects
                 WindowRedrawThisObject = true;
 
                 // Make sure to only use the snapshot route if necessary
-                ObjectSurface.UseSnapshotBlit = !GlobalSurfaceBlitFallback || Transform.HasAnyRotationOrScale;
+                ObjectSurface.UseSnapshotBlit = !GlobalSurfaceBlitFallback;
 
                 if (InvalidationState.HasFlag(Invalidation.TransformDirty) ||
                     InvalidationState.HasFlag(Invalidation.LayoutDirty))
@@ -455,10 +495,11 @@ namespace FenUISharp.Objects
 
                 Shape.UpdateShape();
 
-                if (InvalidationState.HasFlag(Invalidation.SurfaceDirty))
+                bool rasterScaleChanged = UpdateRasterScale();
+                if (rasterScaleChanged || InvalidationState.HasFlag(Invalidation.SurfaceDirty))
                 {
                     ClearInvalidation(Invalidation.SurfaceDirty);
-                    ObjectSurface.InvalidateSurface(Shape.LocalBounds, GlobalQuality, Padding.CachedValue); // Make sure to use LocalBounds since those don't include padding
+                    InvalidateObjectSurface(); // Make sure to use LocalBounds since those don't include padding
                 }
             }
 
@@ -674,7 +715,7 @@ namespace FenUISharp.Objects
             if (LocalVisible.CachedValue && canvas != null)
             {                
                 using var paint = GetDrawPaint();
-                ObjectSurface.DrawFullChainToTarget(canvas, Shape.SurfaceDrawRect, paint, PostProcessChain);
+                ObjectSurface.DrawFullChainToTarget(canvas, Shape.SurfaceDrawRect, paint, PostProcessChain, Transform.IsMoving);
             }
 
             // Children draw pass

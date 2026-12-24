@@ -24,6 +24,8 @@ namespace FenUISharp.Objects
             Padding.Value = () => 10;
         }
 
+        private SKSizeI _lastPixelSize;
+
         public override void Render(SKCanvas canvas)
         {
             base.Render(canvas);
@@ -78,6 +80,26 @@ namespace FenUISharp.Objects
 
             var imgScale = SKMatrix.CreateScale(ImageScale.CachedValue, ImageScale.CachedValue, bounds.MidX, bounds.MidY);
             bounds = imgScale.MapRect(bounds);
+
+            // Small icons are scaled to exactly the pixels they cover
+            var matrix = canvas.TotalMatrix;
+            if (Transform.IsAxisAligned(matrix))
+            {
+                var pixels = matrix.MapRect(bounds);
+                var size = new SKSizeI((int)MathF.Round(pixels.Width), (int)MathF.Round(pixels.Height));
+
+                // Not worth it for every frame of an animation
+                bool isAnimated = !_lastPixelSize.IsEmpty && _lastPixelSize != size;
+                _lastPixelSize = size;
+
+                if (!isAnimated && IconScaler.Get(Image.CachedValue, size.Width, size.Height) is { } icon)
+                {
+                    canvas.SetMatrix(SKMatrix.Identity);
+                    canvas.DrawImage(icon, MathF.Round(pixels.Left), MathF.Round(pixels.Top), new SKSamplingOptions(SKFilterMode.Nearest), paint);
+                    canvas.SetMatrix(matrix);
+                    return;
+                }
+            }
 
             canvas.DrawImage(Image.CachedValue, bounds, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear), paint);
         }

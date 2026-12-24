@@ -30,6 +30,7 @@ namespace FenUISharp.Objects.Text.Rendering
                 // Set glyph color and background color
                 backgroundPaint.Color = glyph.Style.BackgroundColor();
                 fontPaint.Color = glyph.Style.Color();
+                ApplyWeight(fontPaint, canvas.TotalMatrix.ScaleX);
 
                 float pivotX = glyph.Position.X + glyph.Bounds.Width * glyph.Anchor.X / 2;
                 float pivotY = glyph.Position.Y + -glyph.Bounds.Height * glyph.Anchor.Y / 2;
@@ -133,10 +134,30 @@ namespace FenUISharp.Objects.Text.Rendering
             SKFont font = new SKFont(
                 typeface.CreateSKTypeface(character ?? ' ', style.Weight, style.Slant), style.FontSize);
             font.Subpixel = true;
-            font.ForceAutoHinting = true;
-            font.Edging = SKFontEdging.SubpixelAntialias;
+            font.Hinting = SKFontHinting.Slight;
+            font.Edging = SKFontEdging.Antialias; // Colored fringes are impossible on transparent surfaces, and wrong as soon as something moves
 
             return font;
+        }
+
+        /// <summary>
+        /// Dark text looks thinner than light text of the same weight. This is added to the thickness of black
+        /// text, in pixels on screen. Lighter colors get less, 0 turns it off
+        /// </summary>
+        public static float DarkTextWeight { get; set; } = 0.2f;
+
+        /// <summary>
+        /// Applies <see cref="DarkTextWeight"/> to a paint which already has the color of the text
+        /// </summary>
+        public static void ApplyWeight(SKPaint paint, float scale)
+        {
+            var color = paint.Color;
+            float luminance = (0.2126f * color.Red + 0.7152f * color.Green + 0.0722f * color.Blue) / 255f;
+            float weight = DarkTextWeight * RMath.Clamp(1 - luminance * 2, 0, 1);
+            if (weight < 0.02f || scale <= 0) return;
+
+            paint.Style = SKPaintStyle.StrokeAndFill;
+            paint.StrokeWidth = weight / scale;
         }
     }
 }

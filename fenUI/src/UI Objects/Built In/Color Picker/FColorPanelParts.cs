@@ -15,6 +15,7 @@ namespace FenUISharp.Objects
         public const string Paste = "M8 5 H5 V21 H19 V5 H16 M8 3 H16 V7 H8 Z";
         public const string PopOut = "M13 4 H20 V11 M20 4 L11 13 M10 5 H4 V20 H19 V14";
         public const string Close = "M6 6 L18 18 M18 6 L6 18";
+        public const string Minimize = "M6 12 H18";
         public const string Eyedropper = "M4 20 L5 16 L13 8 L16 11 L8 19 Z M11.5 6.5 L17.5 12.5 M14.5 9.5 L18 6";
 
         private readonly SKPath _icon;

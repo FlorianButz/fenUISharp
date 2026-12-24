@@ -34,6 +34,9 @@ namespace FenUISharp.Objects.Text
             Padding.SetStaticState(10);
         }
 
+        // Stretching the letters would be more noticeable than an uneven size
+        protected override bool SnapSizeToPixelGrid => false;
+
         public void SilentSetModel(TextModel model)
         {
             var lastModel = this._model;
