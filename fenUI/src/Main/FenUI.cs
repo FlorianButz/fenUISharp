@@ -18,6 +18,12 @@ namespace FenUISharp
         public static Version FenUIVersion => new(0, 0, 3, 0);
 
         internal static List<FWindow> activeInstances { get; private set; } = new();
+        internal static readonly object activeInstancesLock = new();
+
+        internal static List<FWindow> GetActiveInstancesSnapshot()
+        {
+            lock (activeInstancesLock) return activeInstances.ToList();
+        }
 
         public static bool HasBeenInitialized { get; private set; } = false;
         public static string CrashHandlerPath { get; private set; } = "";
@@ -109,7 +115,7 @@ namespace FenUISharp
         /// </summary>
         public static void Exit()
         {
-            activeInstances.ToList().ForEach(x => x.Dispose());
+            GetActiveInstancesSnapshot().ForEach(x => x.Dispose());
             Environment.Exit(0);
         }
 
@@ -183,7 +189,7 @@ namespace FenUISharp
                 p.Start();
             }
 
-            activeInstances.ForEach(x => x.Dispose());
+            GetActiveInstancesSnapshot().ForEach(x => x.Dispose());
             Environment.Exit(-1);
         }
 

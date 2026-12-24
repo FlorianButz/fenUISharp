@@ -80,9 +80,11 @@ namespace FenUISharp
             FResourceCounter.winResourcesCount++;
 
             var dxcc = DirectCompositionContext.Instance;
+            // ClientSize is in logical (DPI scaled) units, the swap chain needs physical pixels like every later resize
             var clientSize = window.Shape.ClientSize;
-            _width = (int)clientSize.x;
-            _height = (int)clientSize.y;
+            float pixelScale = window.WindowScale * window.Shape.WindowDPIScale;
+            _width = Math.Max(1, (int)MathF.Round(clientSize.x * pixelScale));
+            _height = Math.Max(1, (int)MathF.Round(clientSize.y * pixelScale));
 
             FLogger.Log<WindowRenderResources>($"Creating WindowRenderResources for window {window.hWnd}...");
 

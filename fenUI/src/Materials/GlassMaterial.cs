@@ -28,26 +28,32 @@ namespace FenUISharp.Materials
 
         public Func<float> BlurRadius
         {
-            get => GetProp<Func<float>>("BlurRadius", () => 5);
+            get => GetProp<Func<float>>("BlurRadius", () => 6);
             set => SetProp("BlurRadius", value);
         }
 
         public Func<float> Displacement
         {
-            get => GetProp<Func<float>>("Displacement", () => 65);
+            get => GetProp<Func<float>>("Displacement", () => -32);
             set => SetProp("Displacement", value);
         }
 
         public Func<int> Distance
         {
-            get => GetProp<Func<int>>("Distance", () => 8);
+            get => GetProp<Func<int>>("Distance", () => 14);
             set => SetProp("Distance", value);
         }
 
         public Func<float> Brightness
         {
-            get => GetProp<Func<float>>("Brightness", () => 1.3f);
+            get => GetProp<Func<float>>("Brightness", () => 0.88f);
             set => SetProp("Brightness", value);
+        }
+
+        public Func<float> Contrast
+        {
+            get => GetProp<Func<float>>("Contrast", () => 0.8f);
+            set => SetProp("Contrast", value);
         }
 
         public Func<float> GrabQuality
@@ -110,16 +116,31 @@ namespace FenUISharp.Materials
 
             using var blurSurf = FContext.GetCurrentWindow().RenderResources?.CreateAdditional(windowArea.Info);
             if (blurSurf == null) return;
-
             {
                 using var blurCanv = blurSurf.SkiaSurface.Canvas;
                 var bRadius = BlurRadius();
 
+                var c = Contrast();
+                var t = 0.5f * (1 - c);
+                using var p = new SKPaint { IsAntialias = true };
+                using var colFilter = SKColorFilter.CreateColorMatrix(new float[]
+                {
+                    c, 0, 0, 0, t,
+                    0, c, 0, 0, t,
+                    0, 0, c, 0, t,
+                    0, 0, 0, c, 1
+                });
+                p.ColorFilter = colFilter;
+
+                // Initial draw without blur
+                blurCanv.DrawImage(lowResWindowArea, 0, 0, p);
+
                 if (!FenUI.Flags.Contains("disable_blureffects"))
                 {
                     using var blur = SKImageFilter.CreateBlur(bRadius / 1.25f, bRadius / 1.25f);
-                    using var blurPaint = new SKPaint { IsAntialias = true, ImageFilter = blur };
-                    blurCanv.DrawImage(lowResWindowArea, 0, 0, blurPaint);
+                    p.ImageFilter = blur;
+                    p.Color = new SKColor(0, 0, 0, 200);
+                    blurCanv.DrawImage(lowResWindowArea, 0, 0, p);
                 }
                 else
                     blurCanv.DrawImage(lowResWindowArea, 0, 0);
@@ -248,24 +269,35 @@ namespace FenUISharp.Materials
             paint.ImageFilter = mainBlur;
 
             targetCanvas.DrawPath(path, paint);
+            targetCanvas.RestoreToCount(unmodified);
+            
+            using var shadowstrokePaint = new SKPaint
+            {
+                Color = paint.Color.MultiplyMix(new(5, 5, 5)),
+                IsStroke = true,
+                StrokeWidth = 3.5f,
+                IsAntialias = true
+            };
+            targetCanvas.Save();
+            targetCanvas.ClipPath(path, SKClipOperation.Difference);
+            targetCanvas.DrawPath(path, shadowstrokePaint);
+            targetCanvas.Restore();
 
             using var highlightPaint = new SKPaint
             {
                 Color = paint.Color,
                 IsStroke = true,
-                StrokeWidth = 1.5f,
+                StrokeWidth = 1.25f,
                 IsAntialias = true
             };
             using (var gradientShader = SKShader.CreateLinearGradient(
-                                new SKPoint(RMath.Lerp(pathBounds.Left, pathBounds.MidX, 0.4f), pathBounds.Top),
-                                new SKPoint(RMath.Lerp(pathBounds.Right, pathBounds.MidX, 0.4f), pathBounds.Bottom),
+                                new SKPoint(RMath.Lerp(pathBounds.MidX, pathBounds.MidX, 0.4f), pathBounds.Top),
+                                new SKPoint(RMath.Lerp(pathBounds.MidX, pathBounds.MidX, 0.4f), pathBounds.Bottom),
                                 new[] { Highlight(), SKColors.White.WithAlpha(0), Highlight() },
                                 null,
                                 SKShaderTileMode.Clamp))
                 highlightPaint.Shader = gradientShader;
             targetCanvas.DrawPath(path, highlightPaint);
-
-            targetCanvas.RestoreToCount(unmodified);
 
             // Flush and wait for GPU before disposing GPU-backed resources
             targetCanvas.Flush();

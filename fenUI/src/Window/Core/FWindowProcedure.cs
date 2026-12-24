@@ -282,7 +282,7 @@ namespace FenUISharp
                     // PostQuitMessage posts WM_QUIT to this thread's queue. While PeekMessage
                     // handles it without exiting, it can interfere with nested message pumps
                     // and other windows sharing the same thread.
-                    if (FenUI.activeInstances.Count <= 1)
+                    if (FenUI.GetActiveInstancesSnapshot().Count <= 1)
                     {
                         FLogger.Log<FWindowProcedure>("WM_DESTROY: Posting quit message 0 (last window)");
                         Win32APIs.PostQuitMessage(0);

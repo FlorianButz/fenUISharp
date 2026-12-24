@@ -77,7 +77,7 @@ namespace FenUISharp
             if (!FenUI.HasBeenInitialized) throw new Exception("FenUI has to be initialized before creating a window.");
 
             // Set active instance and current FContext window
-            FenUI.activeInstances.Add(this);
+            lock (FenUI.activeInstancesLock) FenUI.activeInstances.Add(this);
 
             // Creating dispatchers
             FLogger.Log<FWindow>($"Creating dispatchers");
@@ -367,7 +367,7 @@ namespace FenUISharp
             if (gch.IsAllocated) gch.Free();
 
             _isRunning = false;
-            FenUI.activeInstances.Remove(this);
+            lock (FenUI.activeInstancesLock) FenUI.activeInstances.Remove(this);
         }
 
         internal void EarlyCleanUp()
