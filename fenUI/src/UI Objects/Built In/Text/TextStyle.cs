@@ -19,6 +19,7 @@ namespace FenUISharp.Objects.Text.Model
             this.Color = copy.Color;
             this.BackgroundColor = copy.BackgroundColor;
             this.BlurRadius = copy.BlurRadius;
+            this.Opacity = copy.Opacity;
         }
 
         public SKFontStyleWeight Weight { get; set; } = SKFontStyleWeight.Normal;

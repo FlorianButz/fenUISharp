@@ -17,6 +17,19 @@ namespace FenUISharp.Objects.Text
         protected TextLayout _layout;
         public TextLayout LayoutModel { get { return _layout; } set { _layout = value; OnLayoutChanged?.Invoke(); OnAnyChange?.Invoke(); Invalidate(Invalidation.All); } }
 
+        private TextScroller? _scroller;
+        private TextOverflow _overflow = TextOverflow.Layout;
+
+        /// <summary>
+        /// Whether text that is too wide is left to the layout (line breaks, ellipsis), or scrolls through on a single line
+        /// </summary>
+        public TextOverflow Overflow { get => _overflow; set { if (_overflow == value) return; _overflow = value; Scroller.Restart(); Invalidate(Invalidation.SurfaceDirty); } }
+
+        /// <summary>
+        /// Speed, distance and fade for <see cref="TextOverflow.Scroll"/>
+        /// </summary>
+        public TextScroller Scroller => _scroller ??= new(this);
+
         public Action? OnModelChanged { get; set; }
         public Action? OnRendererChanged { get; set; }
         public Action? OnLayoutChanged { get; set; }
@@ -45,11 +58,30 @@ namespace FenUISharp.Objects.Text
             if (lastModel.TextParts != this._model.TextParts) Invalidate(Invalidation.All);
         }
 
+        protected override void Update()
+        {
+            base.Update();
+            if (_overflow == TextOverflow.Scroll && GlobalVisible) Scroller.Update(FContext.DeltaTime);
+        }
+
+        protected override void OnInvalidate(Invalidation invalidation)
+        {
+            base.OnInvalidate(invalidation);
+            _scroller?.OnInvalidate(invalidation);
+        }
+
+        protected override void OnDispose()
+        {
+            base.OnDispose();
+            _scroller?.Dispose();
+        }
+
         public override void Render(SKCanvas canvas)
         {
-            List<Glyph> glyphs = _layout.ProcessModel(_model, Shape.LocalBounds);
-
             using var paint = GetRenderPaint();
+            if (_overflow == TextOverflow.Scroll && Scroller.Draw(canvas, paint)) return;
+
+            List<Glyph> glyphs = _layout.ProcessModel(_model, Shape.LocalBounds);
             _renderer.DrawText(canvas, _model, glyphs, Shape.SurfaceDrawRect, paint);
         }
     }

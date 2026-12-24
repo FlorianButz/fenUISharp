@@ -16,6 +16,8 @@ namespace FenUISharp.Objects.Text.Rendering
 
         public virtual void DrawText(SKCanvas canvas, TextModel model, List<Glyph> glyphs, SKRect localBounds, SKPaint paint)
         {
+            var fonts = new Dictionary<(IntPtr typeface, float size), SKFont>();
+
             for (int i = 0; i < glyphs.Count; i++)
             {
                 if (!RMath.IsRectPartiallyInside(localBounds, glyphs[i].Bounds)) continue;
@@ -77,48 +79,26 @@ namespace FenUISharp.Objects.Text.Rendering
                     }
                 }
 
-                using (var font = CreateFont(glyph.Character, model.Typeface, glyph.Style))
-                {
-                    SKImageFilter? blur = null;
-                    if (!FenUI.Flags.Contains("disable_blureffects"))
-                        blur = SKImageFilter.CreateBlur(glyph.Style.BlurRadius, glyph.Style.BlurRadius);
-                    if (glyph.Style.BlurRadius > 0) fontPaint.ImageFilter = blur;
+                var fontKey = (model.Typeface.CreateSKTypeface(glyph.Character, glyph.Style.Weight, glyph.Style.Slant).Handle, glyph.Style.FontSize);
+                if (!fonts.TryGetValue(fontKey, out var font))
+                    fonts[fontKey] = font = CreateFont(glyph.Character, model.Typeface, glyph.Style);
 
-                    if (glyph.Style.Opacity < 1 && glyph.Style.Opacity >= 0)
-                    {
-                        float[] alphaMatrix = new float[]{
-                            1, 0, 0, 0, 0,
-                            0, 1, 0, 0, 0,
-                            0, 0, 1, 0, 0,
-                            0, 0, 0, glyph.Style.Opacity, 0
-                        };
+                float opacity = RMath.Clamp(glyph.Style.Opacity, 0, 1);
+                if (opacity < 1) fontPaint.Color = fontPaint.Color.WithAlpha((byte)MathF.Round(fontPaint.Color.Alpha * opacity));
 
-                        using (var colorFilter = SKColorFilter.CreateColorMatrix(alphaMatrix))
-                        using (var opacityFilter = SKImageFilter.CreateColorFilter(colorFilter))
-                        {
-                            if (blur != null)
-                            {
-                                using (var compose = SKImageFilter.CreateCompose(opacityFilter, blur))
-                                    fontPaint.ImageFilter = compose;
-                            }
-                            else
-                            {
-                                fontPaint.ImageFilter = opacityFilter;
-                            }
-                        }
-                    }
+                using var blur = glyph.Style.BlurRadius > 0 && !FenUI.Flags.Contains("disable_blureffects")
+                    ? SKImageFilter.CreateBlur(glyph.Style.BlurRadius, glyph.Style.BlurRadius) : null;
+                if (blur != null) fontPaint.ImageFilter = blur;
 
-                    var position = glyph.Position;
-                    canvas.DrawText(glyph.Character.ToString(), position, SKTextAlign.Center, font, fontPaint);
-
-                    blur?.Dispose();
-                }
+                canvas.DrawText(glyph.Character.ToString(), glyph.Position, SKTextAlign.Center, font, fontPaint);
 
                 if (glyph.Style.Underlined)
                     DrawUnderline(canvas, glyph, fontPaint);
 
                 canvas.RestoreToCount(save);
             }
+
+            foreach (var font in fonts.Values) font.Dispose();
         }
 
         public virtual void DrawUnderline(SKCanvas canvas, Glyph glyph, SKPaint paint)

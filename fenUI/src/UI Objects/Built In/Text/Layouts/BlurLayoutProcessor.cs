@@ -71,6 +71,7 @@ namespace FenUISharp.Objects.Text.Layout
         private void OnAnimCompleteIn()
         {
             oldLayout = null;
+            Owner.Invalidate(UIObject.Invalidation.SurfaceDirty);
         }
 
         private void OnAnimValueUpdated(float time)
@@ -82,7 +83,6 @@ namespace FenUISharp.Objects.Text.Layout
         public override List<Glyph> ProcessModel(TextModel model, SKRect bounds)
         {
             newLayout = base.ProcessModel(model, bounds);
-            Owner.Invalidate(UIObject.Invalidation.SurfaceDirty);
 
             if (oldLayout != null && newLayout != null)
             {

@@ -21,11 +21,37 @@ namespace FenUISharp.Objects.Text.Layout
 
         public override List<Glyph> ProcessModel(TextModel model, SKRect bounds)
         {
-            // First pass: Calculate layout without positioning
-            var layoutLines = CalculateLayout(model, bounds);
-            
-            // Second pass: Position glyphs with proper alignment
-            return PositionGlyphs(model, bounds, layoutLines);
+            try
+            {
+                // First pass: Calculate layout without positioning
+                var layoutLines = CalculateLayout(model, bounds);
+
+                // Second pass: Position glyphs with proper alignment
+                return PositionGlyphs(model, bounds, layoutLines);
+            }
+            finally
+            {
+                foreach (var font in _fonts.Values) font.Dispose();
+                _fonts.Clear();
+                _metrics.Clear();
+            }
+        }
+
+        // Only valid while a model is processed. Almost all characters of a text use the same font
+        private readonly Dictionary<(IntPtr typeface, float size), SKFont> _fonts = new();
+        private readonly Dictionary<SKFont, FontMetrics> _metrics = new();
+
+        private SKFont GetFont(char c, Model.FTypeface typeface, TextStyle style)
+        {
+            var key = (typeface.CreateSKTypeface(c, style.Weight, style.Slant).Handle, style.FontSize);
+            if (!_fonts.TryGetValue(key, out var font)) _fonts[key] = font = TextRenderer.CreateFont(c, typeface, style);
+            return font;
+        }
+
+        private FontMetrics GetMetrics(SKFont font)
+        {
+            if (!_metrics.TryGetValue(font, out var metrics)) _metrics[font] = metrics = new FontMetrics(font);
+            return metrics;
         }
 
         private List<LayoutLine> CalculateLayout(TextModel model, SKRect bounds)
@@ -58,8 +84,15 @@ namespace FenUISharp.Objects.Text.Layout
                     float wordWidth = MeasureStringWidth(word, model.Typeface, part);
 
                     // Check if word fits on current line
-                    if (currentLine.Width + wordWidth > bounds.Width)
+                    if (currentLine.IsFull || currentLine.Width + wordWidth > bounds.Width)
                     {
+                        // The line breaks at this space, so it must not indent the next one
+                        if (AllowLinebreakOnOverflow && currentLine.Characters.Count > 0 && string.IsNullOrWhiteSpace(word))
+                        {
+                            currentLine.IsFull = true;
+                            continue;
+                        }
+
                         if (!AllowLinebreakOnOverflow && AllowEllipsis)
                         {
                             // Truncate current line with ellipsis
@@ -157,8 +190,8 @@ namespace FenUISharp.Objects.Text.Layout
             {
                 if (c == '\n' || c == '\r') continue;
                 
-                var font = TextRenderer.CreateFont(c, typeface, part.Style);            
-                var fontMetrics = new FontMetrics(font);
+                var font = GetFont(c, typeface, part.Style);            
+                var fontMetrics = GetMetrics(font);
                 line.UpdateMetrics(fontMetrics);
                 float charWidth = font.MeasureText(c.ToString());
                 
@@ -196,8 +229,8 @@ namespace FenUISharp.Objects.Text.Layout
                 if (c == '\n' || c == '\r') continue;
 
                 // Resolve Font
-                var font = TextRenderer.CreateFont(c, typeface, part.Style);
-                var fontMetrics = new FontMetrics(font);
+                var font = GetFont(c, typeface, part.Style);
+                var fontMetrics = GetMetrics(font);
 
                 float charWidth = font.MeasureText(c.ToString());
                 
@@ -243,11 +276,11 @@ namespace FenUISharp.Objects.Text.Layout
         private void TruncateLineWithEllipsis(LayoutLine line, Model.FTypeface typeface, TextSpan part, float maxWidth)
         {
             // Resolve font for Ellipsis
-            var font = TextRenderer.CreateFont(EllipsisChar, typeface, part.Style);
+            var font = GetFont(EllipsisChar, typeface, part.Style);
             float ellipsisWidth = font.MeasureText(EllipsisChar.ToString());
             
             // Update line metrics to ensure the ellipsis fits vertically
-            line.UpdateMetrics(new FontMetrics(font));
+            line.UpdateMetrics(GetMetrics(font));
 
             // Remove characters until ellipsis fits
             while (line.Characters.Count > 0 && line.Width + ellipsisWidth > maxWidth)
@@ -279,7 +312,7 @@ namespace FenUISharp.Objects.Text.Layout
                 if (c != '\n' && c != '\r')
                 {
                     // Resolve font per char to get accurate measurement
-                    using var font = TextRenderer.CreateFont(c, typeface, part.Style);
+                    var font = GetFont(c, typeface, part.Style);
                     width += font.MeasureText(c.ToString()) + part.CharacterSpacing;
                     if (previousTypeface == font.Typeface.Handle) width += FontKerning.Get(font.Typeface, previous, c, part.Style.FontSize);
                     previous = c;
@@ -361,6 +394,7 @@ namespace FenUISharp.Objects.Text.Layout
         {
             public List<LayoutCharacter> Characters { get; } = new List<LayoutCharacter>();
             public float Width { get; set; } = 0;
+            public bool IsFull { get; set; } // Ended with a space that didn't fit
             public float LineHeight { get; set; } = 0;
             public float Baseline { get; set; } = 0;
             public float Ascent { get; set; } = 0;

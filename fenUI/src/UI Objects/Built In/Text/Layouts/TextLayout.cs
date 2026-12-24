@@ -15,6 +15,20 @@ namespace FenUISharp.Objects.Text.Layout
 
         public abstract List<Glyph> ProcessModel(TextModel model, SKRect bounds);
 
+        /// <summary>
+        /// Size of the text if it had unlimited space, so without any line break or ellipsis caused by the bounds
+        /// </summary>
+        public virtual SKSize MeasureUnbounded(TextModel model)
+        {
+            var glyphs = ProcessModel(model, SKRect.Create(0, 0, 50000, 50000));
+            if (glyphs.Count == 0) return SKSize.Empty;
+
+            // The position of a glyph is the center of its baseline
+            return new(
+                glyphs.Max(x => x.Position.X + x.Size.Width / 2) - glyphs.Min(x => x.Position.X - x.Size.Width / 2),
+                glyphs.Max(x => x.Position.Y) - glyphs.Min(x => x.Position.Y - x.Size.Height));
+        }
+
         public virtual SKRect GetBoundingRect(TextModel model, SKRect cage, float padding = 1f)
         {
             cage.Inflate(2, 2);

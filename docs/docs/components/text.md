@@ -72,6 +72,18 @@ TextModel copied = TextModelFactory.CopyBasic(
 TextModel newText = TextModelFactory.CopyBasicNew("New text", oldModel);
 ```
 
+### Markdown
+
+```csharp
+TextModel text = TextModelFactory.CreateMarkdown("# Title\nThis is **bold**, this is *italic* or _italic_, and this is ***both***.", textSize: 14);
+```
+
+- Headings go from `#` to `######`. They are bold, and larger relative to `textSize`.
+- Line breaks are kept. One or more empty lines become a small gap.
+- As usual in Markdown, there can't be a space right inside of the markers: `**bold**` works, `** bold **` stays as it is. Underscores inside of words (`snake_case`) are not touched.
+- Use a backslash to show a marker, e.g. `\*`.
+- Lists, links, code and everything else is shown as normal text.
+
 > **NOTE**
 > These helpers fall apart if more complex styles have been built. They are only recommended for uniform text (same style for every character)
 
@@ -94,6 +106,39 @@ text.Model = newModel;       // Swap text content (invalidates layout)
 text.LayoutModel = layout;   // Swap layout processor
 text.Renderer = renderer;    // Swap render processor
 ```
+
+### Overflow
+
+By default the layout decides what happens with text that doesn't fit, usually with line breaks and an ellipsis. With `TextOverflow.Scroll` the text stays on one line instead and slides through: it rests, moves to the left until its repetition is exactly where it started, and rests again. The edges are faded, the left one only while text is leaving there.
+
+```csharp
+FText title = new(TextModelFactory.CreateBasic("A song title that is too long"), size: () => new(200, 24))
+{
+    Overflow = TextOverflow.Scroll
+};
+
+// Optional, these are the defaults
+title.Scroller.Speed = 30;      // Logical pixels per second
+title.Scroller.Gap = 40;        // Distance between the end and the repetition
+title.Scroller.Delay = 2;       // Seconds to rest before every pass
+title.Scroller.FadeWidth = 16;  // 0 for hard edges
+```
+
+- Text that fits is shown as usual and doesn't use any resources. The alignment only matters in this case.
+- `Scroller.IsPaused` stops the movement, `Scroller.Restart()` goes back to the start and `Scroller.IsOverflowing` tells if the text is too wide. A new text starts over as well.
+- It works with every layout, layout processor and renderer, since it runs after them. Text with an animated processor costs more, because it is laid out again on every frame.
+- Line breaks in the text itself are kept, all lines move together.
+
+#### How the parts work together
+
+| Part | Responsible for |
+|----------|-------------|
+| `TextModel` | What is written, and its style |
+| `TextLayout` | Where every glyph is placed. Processors change the result of another layout |
+| `Overflow` / `TextScroller` | Which part of the finished text is visible |
+| `TextRenderer` | How a glyph is drawn |
+
+A custom layout doesn't have to know anything about scrolling. It only has to handle bounds that are wide enough for the whole text. Override `MeasureUnbounded` if calling `ProcessModel` has side effects, `LayoutProcessor` already does that.
 
 ### Change Events
 

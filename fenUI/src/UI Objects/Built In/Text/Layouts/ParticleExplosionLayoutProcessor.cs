@@ -145,6 +145,7 @@ namespace FenUISharp.Objects.Text.Layout
             oldLayout = null;
             oldParticles = null;
             newParticles = null;
+            Owner.Invalidate(UIObject.Invalidation.SurfaceDirty);
         }
 
         private void OnAnimValueUpdated(float time)
@@ -155,7 +156,6 @@ namespace FenUISharp.Objects.Text.Layout
         public override List<Glyph> ProcessModel(TextModel model, SKRect bounds)
         {
             newLayout = base.ProcessModel(model, bounds);
-            Owner.Invalidate(UIObject.Invalidation.SurfaceDirty);
 
             var result = new List<Glyph>();
 

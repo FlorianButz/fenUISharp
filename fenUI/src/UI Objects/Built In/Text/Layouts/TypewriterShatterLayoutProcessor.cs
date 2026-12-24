@@ -109,6 +109,7 @@ namespace FenUISharp.Objects.Text.Layout
             oldLayout = null;
             shatterFragments = null;
             Owner.Quality.SetStaticState(1f);
+            Owner.Invalidate(Objects.UIObject.Invalidation.SurfaceDirty);
         }
 
         private void OnAnimValueUpdated(float time)
@@ -119,7 +120,6 @@ namespace FenUISharp.Objects.Text.Layout
         public override List<Glyph> ProcessModel(TextModel model, SKRect bounds)
         {
             newLayout = base.ProcessModel(model, bounds);
-            Owner.Invalidate(Objects.UIObject.Invalidation.SurfaceDirty);
 
             var result = new List<Glyph>();
 

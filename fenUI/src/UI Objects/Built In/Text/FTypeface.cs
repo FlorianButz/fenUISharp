@@ -156,7 +156,7 @@ namespace FenUISharp.Objects.Text.Model
             var script = DetectScript(c);
 
             if (ScriptFallbacks.TryGetValue(script, out var fallback))
-                GetCachedTypeface(fallback, weight, slant, width);
+                return GetCachedTypeface(fallback, weight, slant, width);
             else
                 if (_isStreamed && _streamedTypeface.TryGetValue((weight, slant, width), out SKTypeface? typeface))
                     return typeface;

@@ -121,6 +121,12 @@ namespace FenUISharp.Objects
                 text4.Transform.Size.SetStaticState(new(0, text4.LayoutModel.GetBoundingRect(text4.Model, SKRect.Create(subpanel.Transform.Size.CachedValue.x, 250)).Height));
                 text4.SetParent(subpanel);
 
+                // Doesn't fit, so it slides through
+                FText scrollingText = new(TextModelFactory.CreateBasic("This text is too long for its place. Instead of ending with an ellipsis, it slides through and starts over again"), size: () => new(0, 30)) { Overflow = TextOverflow.Scroll };
+                scrollingText.Layout.StretchHorizontal.SetStaticState(true);
+                scrollingText.Layout.MarginHorizontal.SetStaticState(65);
+                scrollingText.SetParent(subpanel);
+
                 // Numeric text transition (SwiftUI .numericText()): a counter that steps up and down
                 FText counter = new(TextModelFactory.CreateBasic("1,250", 32, bold: true), size: () => new(0, 60));
                 counter.Layout.StretchHorizontal.SetStaticState(true);

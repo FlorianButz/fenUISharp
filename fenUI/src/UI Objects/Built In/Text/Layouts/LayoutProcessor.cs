@@ -13,6 +13,9 @@ namespace FenUISharp.Objects.Text.Layout
             InnerLayout = innerLayout;
         }
 
+        // Measuring must not start or disturb an animation
+        public override SKSize MeasureUnbounded(TextModel model) => InnerLayout.MeasureUnbounded(model);
+
         public override List<Glyph> ProcessModel(TextModel model, SKRect bounds)
         {
             return InnerLayout.ProcessModel(model, bounds);
