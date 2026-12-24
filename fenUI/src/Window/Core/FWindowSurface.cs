@@ -15,6 +15,26 @@ namespace FenUISharp
 
         private readonly object _renderLock = new object();
 
+        internal List<Behavior.BackdropComponent> Backdrops { get; } = new();
+        private Backdrop.DesktopBackdropLayer? _desktopLayer;
+        private bool _desktopLayerFailed;
+
+        /// <summary>
+        /// The layer below the window content which shows the blurred desktop. Only created if something uses it
+        /// </summary>
+        internal Backdrop.DesktopBackdropLayer? GetDesktopLayer()
+        {
+            if (_desktopLayer != null || _desktopLayerFailed) return _desktopLayer;
+
+            _desktopLayer = Backdrop.DesktopBackdropLayer.TryCreate(Window.hWnd, out var error);
+            if (_desktopLayer == null)
+            {
+                _desktopLayerFailed = true;
+                Logging.FLogger.Warn($"Desktop backdrop unavailable, using a solid color instead: {error}");
+            }
+            return _desktopLayer;
+        }
+
         public FWindowSurface(FWindow window)
         {
             this.window = new WeakReference<FWindow>(window);
@@ -44,6 +64,10 @@ namespace FenUISharp
         {
             RootViewPane?.Dispose();
             RootViewPane = null!;
+
+            _desktopLayer?.Dispose();
+            _desktopLayer = null;
+            _desktopLayerFailed = true;
         }
 
         public void Draw(SKCanvas canvas)
@@ -57,12 +81,14 @@ namespace FenUISharp
                 int notClipped = canvas.Save();
 
                 // Calculate and get clip path
-                using var clipPath = CalculateThisFramesDirtyClipPath();
+                // This also resets the redraw flags, so everything that gets invalidated while drawing is kept for the next frame
+                using var clipPath = CalculateThisFramesDirtyClipPath(canvas);
                 canvas.ClipPath(clipPath);
 
                 // Clear surface and draw backdrop
                 Window.ClearSurface(canvas);
                 Window.DrawBackdrop(canvas);
+                foreach (var backdrop in Backdrops) backdrop.PrepareFrame(canvas);
 
                 // Trigger callback
                 if (Window.RenderResources?.Surface != null)
@@ -156,7 +182,7 @@ namespace FenUISharp
             if (RootViewPane == null) return false;
 
             // Check for flags, at last check if any elements require repaint
-            return Window.DebugDisplayAreaCache || Window._isDirty || Window._fullRedraw || GetAllUIObjects().Any(x => x.WindowRedrawThisObject && x.GlobalEnabled && x.GlobalVisible);
+            return Window.DebugDisplayAreaCache || Window._isDirty || Window._fullRedraw || _removedAreas.Count > 0 || HasDirtyObjects(RootViewPane, true);
         }
 
         internal List<UIObject> GetAllUIObjects()
@@ -183,78 +209,151 @@ namespace FenUISharp
         }
 
         private SKPath? _cachedDirtyPath;
-        private SKPath? _lastDirtyPath;
-        private SKPath CalculateThisFramesDirtyClipPath()
+
+        // Safety margin around every redrawn object, in physical pixels
+        private const float DirtyPadding = 4;
+
+        private readonly List<SKRect> _removedAreas = new();
+        private readonly List<SKRect> _dirtyRects = new();
+        private readonly List<UIObject> _backdropObjects = new();
+
+        /// <summary>
+        /// Makes sure that an area which isn't covered by an object anymore gets redrawn
+        /// </summary>
+        internal void AddDirtyArea(SKRect area) => _removedAreas.Add(area);
+
+        private static bool IsShown(UIObject obj)
+            => obj.Enabled.CachedValue
+            && obj.Visible.CachedValue
+            && !obj._imageEffectIsFullyTransparent
+            && obj.IsInsideParent;
+
+        private static bool HasDirtyObjects(UIObject obj, bool parentShown)
         {
-            // Clear the old cached path
-            _cachedDirtyPath?.Dispose();
-            _cachedDirtyPath = null;
+            if (obj.IsDisposed) return false;
 
-            // Create new clip path
-            var clipPath = new SKPath();
+            bool shown = parentShown && IsShown(obj);
 
-            // If the window is dirty, add everything to clip path
-            if (Window._isDirty)
+            // Either it wants to be redrawn, just appeared or just disappeared
+            if (shown ? (obj.WindowRedrawThisObject || obj.DrawnBounds.IsEmpty) : !obj.DrawnBounds.IsEmpty)
+                return true;
+
+            foreach (var child in obj.Children)
+                if (HasDirtyObjects(child, shown)) return true;
+
+            return false;
+        }
+
+        private void CollectDirtyRects(UIObject obj, bool parentShown, bool forced, float spread)
+        {
+            if (obj.IsDisposed) return;
+
+            bool shown = parentShown && IsShown(obj);
+            forced |= obj.RedrawSubtree;
+            obj.RedrawSubtree = false;
+
+            // Layer effects like blur smear a change beyond the bounds of the object that changed
+            foreach (var behavior in obj.BehaviorComponents)
             {
-                clipPath.AddRect(SKRect.Create(0, 0, Window.Shape.ClientSize.x, Window.Shape.ClientSize.y));
-                _cachedDirtyPath = clipPath;
-                return new SKPath(clipPath); // Return copy
+                float layerSpread = behavior.LayerSpread;
+                if (layerSpread > 0) spread += layerSpread * obj.Transform.RecursiveDrawMatrix.MapRadius(1);
             }
 
-            // Get all UIObjects
-            foreach (var component in GetAllUIObjects())
+            if (shown)
             {
-                // Check if wants to redraw, is active and visible
-                if (component.WindowRedrawThisObject && component.GlobalEnabled && component.GlobalVisible)
+                if (forced || obj.WindowRedrawThisObject || obj.DrawnBounds.IsEmpty)
                 {
-                    // Define a small padding
-                    int pad = 4;
+                    obj.WindowRedrawThisObject = false;
 
-                    // Get object's bounds
-                    var bounds = component.Shape.GlobalBounds;
+                    // Clear the area it was drawn to last time as well
+                    if (!obj.DrawnBounds.IsEmpty) _dirtyRects.Add(obj.DrawnBounds);
 
-                    // Adding the padding
-                    bounds.Inflate(pad, pad);
+                    var bounds = obj.Shape.GlobalBounds;
+                    bounds.Inflate(DirtyPadding + spread, DirtyPadding + spread);
+                    _dirtyRects.Add(bounds);
+                    obj.DrawnBounds = bounds;
+                }
 
-                    // Add to clip path
-                    clipPath.AddRect(bounds);
+                if (obj.DependsOnBackdrop) _backdropObjects.Add(obj);
+            }
+            else if (!obj.DrawnBounds.IsEmpty)
+            {
+                _dirtyRects.Add(obj.DrawnBounds);
+                obj.DrawnBounds = SKRect.Empty;
+            }
 
-                    // Getting the UIObject's bounds of last frame
-                    // This is useful for fast moving elements,
-                    // so their last position get's cleared as well
-                    var lastbounds = component.Shape.LastGlobalBounds;
+            foreach (var child in obj.Children)
+                CollectDirtyRects(child, shown, forced, spread);
+        }
 
-                    // Also add padding
-                    lastbounds.Inflate(pad, pad);
+        /// <summary>
+        /// Objects showing the content behind them have to be redrawn if any of it changes. The content below
+        /// has to be redrawn completely too, since the window still contains the finished last frame there
+        /// </summary>
+        private void AddBackdropObjects(bool everything)
+        {
+            bool foundAny = true;
+            while (foundAny)
+            {
+                foundAny = false;
+                for (int i = _backdropObjects.Count - 1; i >= 0; i--)
+                {
+                    var obj = _backdropObjects[i];
+                    float reach = DirtyPadding + (obj.BackdropReach ?? 0) * obj.Transform.RecursiveDrawMatrix.MapRadius(1);
 
-                    // Add to clip path
-                    clipPath.AddRect(lastbounds);
+                    var area = obj.Shape.GlobalBounds;
+                    area.Inflate(reach, reach);
+                    if (!everything && !_dirtyRects.Any(x => x.IntersectsWith(area))) continue;
+
+                    _backdropObjects.RemoveAt(i);
+                    _dirtyRects.Add(area);
+                    obj.InvalidateBackdropSurface();
+                    foundAny = true; // This area might be behind another one
                 }
             }
+            _backdropObjects.Clear();
+        }
 
-            // Setting last path from last frame
-            SKPath? lastPath = null;
-            if (_lastDirtyPath != null)
+        private SKPath CalculateThisFramesDirtyClipPath(SKCanvas canvas)
+        {
+            _cachedDirtyPath?.Dispose();
+
+            bool everything = Window._isDirty || Window._fullRedraw || Window.DebugDisplayAreaCache;
+            Window._isDirty = false;
+            Window._fullRedraw = false;
+
+            _dirtyRects.Clear();
+            _dirtyRects.AddRange(_removedAreas);
+            _removedAreas.Clear();
+
+            if (RootViewPane != null) CollectDirtyRects(RootViewPane, true, everything, 0);
+            AddBackdropObjects(everything);
+
+            var clipPath = new SKPath();
+
+            if (everything)
             {
-                lastPath = new SKPath(_lastDirtyPath);
-                _lastDirtyPath.Dispose();
-                _lastDirtyPath = null;
+                // The canvas can be bigger than the client area while resizing
+                clipPath.AddRect(canvas.DeviceClipBounds);
+            }
+            else
+            {
+                float area = 0;
+                var union = SKRect.Empty;
+                foreach (var rect in _dirtyRects)
+                {
+                    area += rect.Width * rect.Height;
+                    union = union.IsEmpty ? rect : SKRect.Union(union, rect);
+                }
+
+                // A single rect is a lot cheaper to clip on the GPU than a path, only use one if it saves enough
+                if (_dirtyRects.Count > 16 || union.Width * union.Height <= area * 1.5f)
+                    clipPath.AddRect(SKRect.Create(MathF.Floor(union.Left), MathF.Floor(union.Top), MathF.Ceiling(union.Width) + 1, MathF.Ceiling(union.Height) + 1));
+                else
+                    foreach (var rect in _dirtyRects) clipPath.AddRect(rect);
             }
 
-            // Setting last path to the current one
-            _lastDirtyPath = new SKPath(clipPath);
-
-            // Checking if last path is not null,
-            // if that is the case, add to current dirty clip path as well
-            if (lastPath != null)
-            {
-                clipPath.AddPath(lastPath, SKPathAddMode.Append);
-                lastPath.Dispose();
-            }
-
-            // Cache current path
             _cachedDirtyPath = new SKPath(clipPath);
-
             return clipPath;
         }
 

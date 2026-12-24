@@ -107,7 +107,12 @@ namespace FenUISharp.Behavior
         {
             base.ComponentDestroy();
             
-            if (currentlySelected == this) currentlySelected = null;
+            if (currentlySelected == this)
+            {
+                // Also releases the keybinds of the owner, they would keep triggering the disposed object otherwise
+                if (FContext.IsValidContext() && !FContext.IsDisposingWindow) SetSelected(null);
+                else currentlySelected = null;
+            }
             Surface.OnMouseAction -= OnClick;
             
             FContext.GetKeyboardInputManager().UnregisterKeybind(tabKeybind);

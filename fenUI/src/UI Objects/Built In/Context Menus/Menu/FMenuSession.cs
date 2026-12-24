@@ -1,3 +1,4 @@
+using FenUISharp.Backdrop;
 using FenUISharp.Logging;
 using FenUISharp.Mathematics;
 using FenUISharp.Native;
@@ -58,13 +59,7 @@ namespace FenUISharp.Objects.Menus
             Owner = owner;
             _onClosed = onClosed;
 
-            Backdrop = style.Backdrop;
-            // The DWM backdrops need Windows 11, use the composition blur (Windows 10 1903+) or a solid background otherwise
-            if (!FMenuNative.IsWindows11OrGreater && Backdrop is FMenuBackdrop.Acrylic or FMenuBackdrop.Mica or FMenuBackdrop.MicaAlt)
-                Backdrop = FCompositionBackdrop.IsSupported ? FMenuBackdrop.Composition : FMenuBackdrop.Solid;
-            if (Backdrop == FMenuBackdrop.Composition && !FCompositionBackdrop.IsSupported)
-                Backdrop = FMenuNative.IsWindows11OrGreater ? FMenuBackdrop.Acrylic : FMenuBackdrop.Solid;
-
+            Backdrop = DesktopBackdropLayer.IsAvailable ? style.Backdrop : FMenuBackdrop.Solid;
             Palette = FMenuPalette.Resolve(style, Backdrop);
         }
 
@@ -380,7 +375,7 @@ namespace FenUISharp.Objects.Menus
 
             PanelRect = new RECT { left = x, top = y, right = x + w, bottom = y + h };
 
-            PanelInset = Session.Backdrop == FMenuBackdrop.Composition ? (int)MathF.Ceiling(style.ShadowMargin * scale) : 0;
+            PanelInset = (int)MathF.Ceiling(style.ShadowMargin * scale);
             WindowRect = PanelRect.Inflate(PanelInset);
             IsPlaced = true;
         }

@@ -26,14 +26,6 @@ namespace FenUISharp.Objects
             Invalidate(Invalidation.SurfaceDirty);
         }
 
-        protected override void Update()
-        {
-            base.Update();
-
-            if (!FContext.GetCurrentWindow().Surface.IsNextFrameRendering()) return;
-            Invalidate(Invalidation.SurfaceDirty);
-        }
-
         public override void Render(SKCanvas canvas)
         {
             base.Render(canvas);

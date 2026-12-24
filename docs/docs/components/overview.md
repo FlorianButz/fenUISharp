@@ -44,8 +44,8 @@ FenUISharp ships with a set of built-in UI components. All components extend `UI
 
 ## Color Picker
 
-- **FColorPicker** - HSV color picker with shader-rendered gradient.
-- **FColorPatch** - Color swatch button that opens a picker in a popup.
+- **FColorPicker** - Saturation / value area with hue and alpha slider.
+- **FColorPatch** - Color swatch button that opens a full color panel in a popover or its own window.
 
 ## Scrollbar
 

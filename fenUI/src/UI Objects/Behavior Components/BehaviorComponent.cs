@@ -19,17 +19,23 @@ namespace FenUISharp.Behavior
         public BehaviorComponent(UIObject owner)
         {
             this.WeakOwner = new(owner);
-            Owner?.BehaviorComponents.Add(this);
+            Owner?.AddBehaviorComponent(this);
         }
 
         public virtual void HandleEvent(BehaviorEventType type, out object outData, object? data = null) { outData = data; }
         public virtual void ComponentDestroy() { }
 
+        /// <summary>
+        /// How far (in local units) a change of a child can affect pixels outside of the child's own bounds,
+        /// e.g. because this component blurs a layer containing all children
+        /// </summary>
+        internal virtual float LayerSpread => 0;
+
         public void Dispose()
         {
             ComponentDestroy();
             
-            Owner?.BehaviorComponents.Remove(this);
+            Owner?.RemoveBehaviorComponent(this);
         }
     }
 

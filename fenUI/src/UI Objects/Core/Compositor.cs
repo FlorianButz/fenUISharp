@@ -26,7 +26,13 @@ namespace FenUISharp.Objects
         private static List<UIObject> _cachedEnabledList = new();
 
         [ThreadStatic]
-        internal static bool _zOrderCacheValid = false;
+        private static List<UIObject>? _spareEnabledList;
+
+        // The structure the ordered list was created from
+        [ThreadStatic]
+        private static UIObject? _cachedOrderedRoot;
+        [ThreadStatic]
+        private static int _cachedOrderedGen;
 
         // Generation counter — incremented whenever the UI tree structure changes
         [ThreadStatic]
@@ -56,22 +62,43 @@ namespace FenUISharp.Objects
 
         private static void CacheZOrderedListOfEverything()
         {
-            if (FContext.GetRootViewPane() != null)
-            {
-                var result = new List<UIObject>();
-                TraverseAndCollect(FContext.GetRootViewPane(), result, false);
-                _cachedOrderedList = result;
+            if (FContext.GetRootViewPane() == null) return;
 
-                var enabledResult = new List<UIObject>();
-                foreach (var obj in result)
-                {
-                    if (obj.GlobalEnabled && obj.GlobalVisible)
-                        enabledResult.Add(obj);
-                }
-                _cachedEnabledList = enabledResult;
+            EnsureOrderedList();
+            CacheEnabledList();
+        }
 
-                _zOrderCacheValid = true;
-            }
+        private static bool IsOrderedListValid()
+            => _cachedOrderedList != null
+            && _cachedOrderedGen == _childrenCacheGeneration
+            && _cachedOrderedRoot == FContext.GetRootViewPane();
+
+        // Only has to be rebuilt if the structure or z-order of the tree changed
+        private static void EnsureOrderedList()
+        {
+            if (IsOrderedListValid()) return;
+
+            var root = FContext.GetRootViewPane();
+            var result = new List<UIObject>(); // Always a new one, the old one might be iterated right now
+            if (root != null) TraverseAndCollect(root, result);
+
+            _cachedOrderedList = result;
+            _cachedOrderedRoot = root;
+            _cachedOrderedGen = _childrenCacheGeneration;
+        }
+
+        // Visibility can change at any time, so this is done on every tick. The two lists are swapped to avoid allocations
+        private static void CacheEnabledList()
+        {
+            var result = _spareEnabledList ?? new();
+            result.Clear();
+
+            foreach (var obj in _cachedOrderedList)
+                if (!obj.IsDisposed && obj.GlobalEnabled && obj.GlobalVisible)
+                    result.Add(obj);
+
+            _spareEnabledList = _cachedEnabledList;
+            _cachedEnabledList = result;
         }
 
         public List<UIObject> GetZOrderedListOfChildren(UIObject root)
@@ -89,33 +116,27 @@ namespace FenUISharp.Objects
 
         public static List<UIObject> GetZOrderedListOfEnabled()
         {
-            if (!_zOrderCacheValid)
-                CacheZOrderedListOfEverything();
-            return _cachedEnabledList;
+            if (!IsOrderedListValid() || _cachedEnabledList == null)
+            {
+                EnsureOrderedList();
+                CacheEnabledList();
+            }
+            return _cachedEnabledList!;
         }
 
         public List<UIObject> GetZOrderedListOfEverything()
         {
-            if (!_zOrderCacheValid)
-                CacheZOrderedListOfEverything();
+            EnsureOrderedList();
             return _cachedOrderedList;
         }
 
-        static void TraverseAndCollect(UIObject current, List<UIObject> list, bool enabledAndVisibleOnly = false)
+        static void TraverseAndCollect(UIObject current, List<UIObject> list)
         {
-            if (enabledAndVisibleOnly ? (!current.GlobalVisible || !current.GlobalEnabled) : false) return;
             list.Add(current);
+            if (current.IsDisposed || current.Composition == null || current.Children == null) return;
 
-            var sortedChildren = current.Children
-                .Where(x => (enabledAndVisibleOnly ? (x.GlobalEnabled && x.GlobalVisible) : true))
-                .OrderBy(child => child.Composition.LocalZIndex.CachedValue)
-                .ThenBy(child => child.Composition.CreationIndex)
-                .ToList();
-
-            foreach (var child in sortedChildren)
-            {
-                TraverseAndCollect(child, list, enabledAndVisibleOnly);
-            }
+            foreach (var child in current.Composition.GetZOrderedListOfChildren(current))
+                TraverseAndCollect(child, list);
         }
 
         public bool TestIfTopMost()
@@ -182,6 +203,9 @@ namespace FenUISharp.Objects
 
         public void OnInternalStateChanged<T>(T value)
         {
+            // The z-index changed, cached lists are sorted by it
+            InvalidateChildrenCaches();
+
             if (Owner.TryGetTarget(out var owner))
                 owner.Invalidate(UIObject.Invalidation.TransformDirty);
         }

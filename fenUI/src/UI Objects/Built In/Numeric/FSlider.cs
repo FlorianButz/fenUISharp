@@ -15,11 +15,12 @@ namespace FenUISharp.Objects
             set
             {
                 float clamped = Math.Clamp(value, MinValue.CachedValue, MaxValue.CachedValue);
-                float newNormalized = RMath.Remap(clamped, MinValue.CachedValue, MaxValue.CachedValue, 0, 1);
+                float newNormalized = SnapIfNeeded(RMath.Remap(clamped, MinValue.CachedValue, MaxValue.CachedValue, 0, 1));
 
-                if (!RMath.Approximately(_value, newNormalized))
+                // No tolerance here, it would swallow small steps on big ranges
+                if (_value != newNormalized)
                 {
-                    _value = SnapIfNeeded(newNormalized);
+                    _value = newNormalized;
                     OnValueChanged?.Invoke(Value);
                     Invalidate(Invalidation.SurfaceDirty);
                 }
@@ -216,9 +217,10 @@ namespace FenUISharp.Objects
             var lastValue = GetValue();
 
             Value = Math.Clamp(
-                RMath.Remap(pos.x,
-                    Shape.GlobalBounds.Left + Padding.CachedValue,
-                    Shape.GlobalBounds.Right - Padding.CachedValue,
+                // In local space, so it's correct with any DPI, window scale or transform
+                RMath.Remap(Transform.GlobalToDrawLocal(pos).x,
+                    Shape.LocalBounds.Left,
+                    Shape.LocalBounds.Right,
                 MinValue.CachedValue, MaxValue.CachedValue),
                 MinValue.CachedValue, MaxValue.CachedValue);
 

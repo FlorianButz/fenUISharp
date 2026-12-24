@@ -9,17 +9,18 @@ namespace FenUISharp.Materials
     /// </summary>
     public abstract class Material
     {
-        private Dictionary<string, object?> _props = new();
+        // Created on demand. Themes hand out new material instances on every tick, most of them without any property
+        private Dictionary<string, object?>? _props;
 
-        public T GetProp<T>(string key, T defaultValue) => _props.TryGetValue(key, out var value) ? (value != null ? (T)value : defaultValue) : defaultValue;
-        public void SetProp(string key, object? value) => _props[key] = value;
+        public T GetProp<T>(string key, T defaultValue) => _props != null && _props.TryGetValue(key, out var value) ? (value != null ? (T)value : defaultValue) : defaultValue;
+        public void SetProp(string key, object? value) => (_props ??= new())[key] = value;
 
         public Material WithOverride(Dictionary<string, object> overrides)
         {
             Material clone = (Material)this.MemberwiseClone();
 
             // Make sure the dict does not point to the original one 
-            clone._props = new Dictionary<string, object?>(_props);
+            clone._props = _props != null ? new Dictionary<string, object?>(_props) : null;
 
             foreach (var kvp in overrides)
                 clone.SetProp(kvp.Key, kvp.Value);
@@ -63,9 +64,14 @@ namespace FenUISharp.Materials
             if (obj == null) return false;
             if (!(obj is Material)) return false;
 
+            if (ReferenceEquals(obj, this)) return true;
+
             Material objMat = (Material)obj;
-            if (!objMat._props.SequenceEqual(_props)) return false;
-            if (objMat.GetType().Name != GetType().Name) return false;
+            if (objMat.GetType() != GetType()) return false;
+
+            int count = _props?.Count ?? 0;
+            if (count != (objMat._props?.Count ?? 0)) return false;
+            if (count != 0 && !objMat._props!.SequenceEqual(_props!)) return false;
 
             return true;
         }

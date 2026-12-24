@@ -13,17 +13,13 @@ namespace FenUISharp
         {
             _currentTick++;
 
-            // Process all items currently in queue
-            var itemsToProcess = new List<DispatcherCall>();
-
-            while (dispatcherCalls.TryDequeue(out var call))
-            {
-                itemsToProcess.Add(call);
-            }
+            // Only process the items which are in the queue right now. Everything that gets
+            // added (or requeued) while processing has to wait for the next update
+            int itemsToProcess = dispatcherCalls.Count;
 
             // try
             // {
-                foreach (var call in itemsToProcess)
+                while (itemsToProcess-- > 0 && dispatcherCalls.TryDequeue(out var call))
                 {
                     if (call != null)
                     {

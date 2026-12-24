@@ -167,6 +167,9 @@ namespace FenUISharp.Behavior
 
         private int? _fadeLayerSaveCount = null;
 
+        internal override float LayerSpread =>
+            ContentBlur && StackBehavior == ContentStackBehavior.Scroll && _contentSize > _pageSize ? BlurSigma * 3 : 0;
+
         public void OnBeforeRenderChildren(SKCanvas? canvas)
         {
             if (canvas == null) return;

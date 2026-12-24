@@ -23,6 +23,10 @@ namespace FenUISharp.Objects.Menus
         /// Laid over the backdrop. For Solid this is opaque
         /// </summary>
         public SKColor Fill { get; init; }
+        /// <summary>
+        /// Replaces the fill if there's no blur
+        /// </summary>
+        public SKColor SolidFill { get; init; }
         public SKColor BorderInner { get; init; }
         public SKColor BorderOuter { get; init; }
         public SKColor Shadow { get; init; }
@@ -38,13 +42,8 @@ namespace FenUISharp.Objects.Menus
 
             var accent = style.AccentColor ?? FMenuNative.GetAccentColor();
 
-            SKColor fill = effectiveBackdrop switch
-            {
-                FMenuBackdrop.Solid => dark ? new SKColor(43, 43, 45) : new SKColor(246, 246, 246),
-                FMenuBackdrop.Composition => dark ? new SKColor(38, 38, 40, 150) : new SKColor(250, 250, 250, 165),
-                // The DWM backdrops already come with their own tint
-                _ => SKColors.Transparent
-            };
+            var solidFill = dark ? new SKColor(43, 43, 45) : new SKColor(246, 246, 246);
+            var blurFill = dark ? new SKColor(38, 38, 40, 150) : new SKColor(250, 250, 250, 165);
 
             return new FMenuPalette
             {
@@ -58,7 +57,8 @@ namespace FenUISharp.Objects.Menus
                 HighlightSecondaryText = new SKColor(255, 255, 255, 200),
                 Destructive = dark ? new SKColor(255, 69, 58) : new SKColor(232, 42, 35),
                 Separator = dark ? new SKColor(255, 255, 255, 30) : new SKColor(0, 0, 0, 28),
-                Fill = style.BackgroundTint ?? fill,
+                Fill = style.BackgroundTint ?? (effectiveBackdrop == FMenuBackdrop.Solid ? solidFill : blurFill),
+                SolidFill = solidFill,
                 BorderInner = dark ? new SKColor(255, 255, 255, 34) : new SKColor(255, 255, 255, 120),
                 BorderOuter = dark ? new SKColor(0, 0, 0, 140) : new SKColor(0, 0, 0, 46),
                 Shadow = dark ? new SKColor(0, 0, 0, 120) : new SKColor(0, 0, 0, 60)

@@ -170,7 +170,7 @@ namespace FenUISharp.Objects
             if(FContext.GetKeyboardInputManager() != null)
             {
                 FContext.GetKeyboardInputManager().OnTextTyped -= OnKeyTyped;
-                FContext.GetKeyboardInputManager().OnKeyTyped -= OnKeyPressed;
+                FContext.GetKeyboardInputManager().OnKeyPressed -= OnKeyPressed;
             }
         }
 
@@ -299,9 +299,9 @@ namespace FenUISharp.Objects
             switch (c)
             {
                 case PASTE:
+                    if (!TryGetClipboardText(out string clipboardText)) break;
                     RemoveSelectedText();
 
-                    TryGetClipboardText(out string clipboardText);
                     text.Insert(CaretIndex, clipboardText);
 
                     CaretIndex += clipboardText.Length;
@@ -472,6 +472,9 @@ namespace FenUISharp.Objects
                 viewPosition = RMath.Clamp(MathF.Max(textWidthFromRightToCaret + 1 /* Add back a small padding to account for inaccuracies*/ - visibleBounds.Width, viewPosition), 0, float.MaxValue);
             if ((textWidthFromRightToCaret - viewPosition) < 0)
                 viewPosition = RMath.Clamp(MathF.Min(textWidthFromRightToCaret, viewPosition), float.MinValue, viewPosition);
+
+            // Never scroll further than necessary, e.g. if the text got shorter or the field had no size before
+            viewPosition = RMath.Clamp(viewPosition, 0, MathF.Max(0, bound.Width + 1 - visibleBounds.Width));
 
             Label.Transform.LocalPosition.SetStaticState(new(viewPosition + TextPadding.HorizontalPadding.x, 0));
         }
@@ -655,7 +658,7 @@ namespace FenUISharp.Objects
             }
         }
 
-        static bool TryGetClipboardText(out string result)
+        internal static bool TryGetClipboardText(out string result)
         {
             result = null;
             if (!IsClipboardFormatAvailable(CF_TEXT))
@@ -684,7 +687,7 @@ namespace FenUISharp.Objects
             return result != null;
         }
 
-        static bool TrySetClipboardText(string text)
+        internal static bool TrySetClipboardText(string text)
         {
             if (!OpenClipboard(IntPtr.Zero))
                 return false;

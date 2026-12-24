@@ -7,7 +7,7 @@ namespace FenUISharp.States
     /// A State is a generic priority aware responsive value type
     /// </summary>
     /// <typeparam name="T"></typeparam>
-    public class State<T> : IDisposable
+    public class State<T> : IDisposable, IUpdatableState
     {
         public WeakReference<UIObject> Owner { get; init; }
         public bool ManualResolve { get; set; } = false;
@@ -16,8 +16,13 @@ namespace FenUISharp.States
         public T CachedValue { get => _lastValue; }
 
         private List<StateEntry<T>> values = new();
-        private Func<List<StateEntry<T>>, StateEntry<T>> _resolver;
-        private Func<T, T> _processor;
+        // Null means: use the default behavior (highest priority wins / value stays unmodified)
+        private Func<List<StateEntry<T>>, StateEntry<T>>? _resolver;
+        private Func<T, T>? _processor;
+
+        // True once a static winning entry has been evaluated. It can't change until the entries, resolver or processor do
+        private bool _isSettled;
+        int IUpdatableState.UpdateSlot { get; set; } = -1;
 
         private T _lastValue;
 
@@ -39,8 +44,6 @@ namespace FenUISharp.States
             // Add initial value
             values.Add(new() { Value = defaultValue, Priority = 0 });
             this._lastValue = defaultValue();
-            this._resolver = entries => entries.OrderBy(x => x.Priority).Last();
-            this._processor = value => value;
 
             this.ManualResolve = manualResolve;
 
@@ -48,7 +51,7 @@ namespace FenUISharp.States
             if (window == null)
                 throw new Exception("States can only be declared in a valid FenUISharp window context");
             _windowCallbacks = window.Callbacks;
-            _windowCallbacks.OnPreUpdate += Update;
+            _windowCallbacks.StateUpdates.Add(this);
 
             owner.OnObjectDisposed += Dispose;
         }
@@ -61,8 +64,6 @@ namespace FenUISharp.States
             // Add initial value
             values.Add(new() { Value = defaultValue, Priority = 0 });
             this._lastValue = defaultValue();
-            this._resolver = entries => entries.OrderBy(x => x.Priority).Last();
-            this._processor = value => value;
 
             this.ManualResolve = manualResolve;
 
@@ -70,7 +71,7 @@ namespace FenUISharp.States
             if (window == null)
                 throw new Exception("States can only be declared in a valid FenUISharp window context");
             _windowCallbacks = window.Callbacks;
-            _windowCallbacks.OnPreUpdate += Update;
+            _windowCallbacks.StateUpdates.Add(this);
 
             owner.OnObjectDisposed += Dispose;
         }
@@ -79,7 +80,18 @@ namespace FenUISharp.States
         {
             if (_isDisposed) return default!;
             if (values.Count == 0) throw new InvalidOperationException("No values available");
-            return _resolver(values).Value;
+            return Resolve(values).Value;
+        }
+
+        private StateEntry<T> Resolve(List<StateEntry<T>> entries)
+        {
+            if (_resolver != null) return _resolver(entries);
+
+            // Runs for every state on every tick, so no sorting. The last entry wins if priorities are equal
+            int winner = 0;
+            for (int i = 1; i < entries.Count; i++)
+                if (entries[i].Priority >= entries[winner].Priority) winner = i;
+            return entries[winner];
         }
 
         /// <summary>
@@ -89,10 +101,7 @@ namespace FenUISharp.States
         public void SetResolver(Func<List<StateEntry<T>>, StateEntry<T>>? resolver)
         {
             if (_isDisposed) return;
-            if (resolver == null)
-                _resolver = entries => entries.OrderBy(x => x.Priority).Last();
-            else
-                _resolver = resolver;
+            _resolver = resolver;
             UpdateList();
         }
 
@@ -104,6 +113,7 @@ namespace FenUISharp.States
         {
             if (_isDisposed) return;
             _processor = processor;
+            _isSettled = false;
         }
 
         public void SetStaticState(T value, uint priority = 0)
@@ -138,28 +148,31 @@ namespace FenUISharp.States
         public void DissolvePriority(uint priority)
         {
             if (_isDisposed) return;
-            if (values.Any(x => x.Priority == priority)) values.RemoveAll(x => x.Priority == priority);
+            values.RemoveAll(x => x.Priority == priority);
+            _isSettled = false;
         }
 
         public void UpdateList()
         {
             if (values.Count == 0 || _isDisposed) return;
+            _isSettled = false;
 
-            var valuesMod = new List<StateEntry<T>>(values);
-            if (IgnoreFirstValueIfSetNotEmpty && values.Count > 1) valuesMod.RemoveAt(0);
+            var valuesMod = values;
+            if (IgnoreFirstValueIfSetNotEmpty && values.Count > 1)
+                valuesMod = values.GetRange(1, values.Count - 1);
 
-            var winningEntry = _resolver(valuesMod);
+            var winningEntry = Resolve(valuesMod);
 
             var last = _lastValue;
             var value = winningEntry.Value();
 
-            _lastValue = _processor(value);
+            _lastValue = _processor != null ? _processor(value) : value;
 
             if (!EqualityComparer<T>.Default.Equals(last, _lastValue))
                 FContext.GetCurrentDispatcher().Invoke(() => Notify(_lastValue));
         }
 
-        private void Update()
+        void IUpdatableState.UpdateState()
         {
             if (_isDisposed) return;
             if (!ManualResolve)
@@ -169,8 +182,15 @@ namespace FenUISharp.States
         public void ReevaluateValue(bool forceReevaluation = false)
         {
             if (_isDisposed) return;
-            if (Value == null) return;
-            var value = _processor(Value());
+            if (_isSettled && !forceReevaluation) return;
+            if (values.Count == 0) throw new InvalidOperationException("No values available");
+
+            var entry = Resolve(values);
+            if (entry.Value == null) return;
+
+            var value = entry.Value();
+            if (_processor != null) value = _processor(value);
+            _isSettled = entry.IsStatic && _resolver == null && _processor == null;
 
             var lastVal = _lastValue;
             _lastValue = value;
@@ -196,17 +216,17 @@ namespace FenUISharp.States
                 return;
 
             if (_windowCallbacks != null)
-                _windowCallbacks.OnPreUpdate -= Update;
+                _windowCallbacks.StateUpdates.Remove(this);
             _windowCallbacks = null;
 
             if (Owner.TryGetTarget(out var target))
                 target.OnObjectDisposed -= Dispose;
 
             values = null!;
-            _resolver = entries => entries.OrderBy(x => x.Priority).Last();
+            _resolver = null;
             _listener = null!;
             _action = null!;
-            _processor = null!;
+            _processor = null;
 
             _isDisposed = true;
         }
@@ -218,16 +238,30 @@ namespace FenUISharp.States
     public static class StateResolverTemplates
     {
         public static Func<List<StateEntry<float>>, StateEntry<float>> BiggestFloatResolver =>
-            entries => entries.OrderBy(e => e.Value()).Last();
+            entries => Pick(entries, static (candidate, best) => candidate >= best);
 
         public static Func<List<StateEntry<int>>, StateEntry<int>> BiggestIntResolver =>
-            entries => entries.OrderBy(e => e.Value()).Last();
+            entries => Pick(entries, static (candidate, best) => candidate >= best);
 
         public static Func<List<StateEntry<float>>, StateEntry<float>> SmallestFloatResolver =>
-            entries => entries.OrderByDescending(e => e.Value()).Last();
+            entries => Pick(entries, static (candidate, best) => candidate <= best);
 
         public static Func<List<StateEntry<int>>, StateEntry<int>> SmallestIntResolver =>
-            entries => entries.OrderByDescending(e => e.Value()).Last();
+            entries => Pick(entries, static (candidate, best) => candidate <= best);
+
+        private static StateEntry<T> Pick<T>(List<StateEntry<T>> entries, Func<T, T, bool> replaces)
+        {
+            var winner = entries[0];
+            var best = winner.Value();
+            for (int i = 1; i < entries.Count; i++)
+            {
+                var value = entries[i].Value();
+                if (!replaces(value, best)) continue;
+                best = value;
+                winner = entries[i];
+            }
+            return winner;
+        }
 
         public static Func<List<StateEntry<float>>, StateEntry<float>> MultiplyFloatResolver
         {
@@ -235,8 +269,10 @@ namespace FenUISharp.States
             {
                 return entries =>
                 {
+                    if (entries.Count == 1) return entries[0]; // By far the most common case, evaluated on every tick
+
                     float result = 1f;
-                    entries.ForEach(x => result *= x.Value());
+                    foreach (var entry in entries) result *= entry.Value();
                     return new StateEntry<float>() { Value = () => result, IsStatic = true, Priority = 999 };
                 };
             }

@@ -65,6 +65,7 @@ namespace FenUISharp.RuntimeEffects
 
             var downCanvas = _downscaledSurface.SkiaSurface.Canvas;
             downCanvas.Clear(SKColors.Transparent);
+            downCanvas.ResetMatrix(); // The surface is reused, so the scale would add up
             downCanvas.Scale(1f / downscale);
 
             var thresholdIntensityShader = CreateShader(info, snap, out var contentShader);

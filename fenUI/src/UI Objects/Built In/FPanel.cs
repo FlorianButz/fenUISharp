@@ -56,6 +56,13 @@ namespace FenUISharp.Objects
             base.DrawChildren(canvas);
         }
 
+        internal override bool ClipsChildren => ClipChildren.CachedValue || base.ClipsChildren;
+
+        /// <summary>
+        /// The area a backdrop is visible in
+        /// </summary>
+        protected internal virtual SKPath GetBackdropPath() => GetPanelPath();
+
         public SKPath GetPanelPath(SKRect? rect = null)
         {
             SKPath path = new();

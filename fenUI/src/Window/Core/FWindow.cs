@@ -259,11 +259,7 @@ namespace FenUISharp
         /// <param name="canvas">The target canvas</param>
         protected virtual void DrawAction(SKCanvas canvas)
         {
-            Surface.Draw(canvas);
-
-            // Reset flags
-            _isDirty = false;
-            _fullRedraw = false;
+            Surface.Draw(canvas); // Also resets the dirty flags
         }
 
         internal virtual void ClearSurface(SKCanvas canvas)
@@ -429,7 +425,8 @@ namespace FenUISharp
             LogicDispatcher?.Dispose();
             WindowDispatcher?.Dispose();
 
-            GC.Collect();
+            // Must not be blocking, that would freeze all other windows of this process
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false);
         }
 
         protected virtual void SetTargetRefreshrateToMonitorRefreshrate()

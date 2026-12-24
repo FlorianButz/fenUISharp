@@ -2,6 +2,7 @@ using System.Diagnostics;
 using FenUISharp.Logging;
 using FenUISharp.Mathematics;
 using FenUISharp.Native;
+using FenUISharp.Objects;
 
 namespace FenUISharp
 {
@@ -43,14 +44,18 @@ namespace FenUISharp
 
             Stopwatch stopwatch = Stopwatch.StartNew();
             double previousFrameTime = 0;
+            double lastActivity = 0;
+            bool isTrimmed = false;
 
             MSG msg;
             while (!(_shutdownRequested) && (_windowIsRunning?.Invoke() ?? false))
             {
                 Window?.WindowDispatcher?.UpdateQueue();
 
+                bool isActive = false;
                 while (Win32APIs.PeekMessage(out msg, IntPtr.Zero, 0, 0, 1))
                 {
+                    isActive = true;
                     Win32APIs.TranslateMessage(ref msg);
                     Win32APIs.DispatchMessage(ref msg);
                 }
@@ -61,21 +66,56 @@ namespace FenUISharp
                 Window.Time.DeltaTime = (float)(currentTime - previousFrameTime) / 1000.0f;
                 previousFrameTime = currentTime;
 
-                WindowUpdate();
+                FContext.CurrentFrameCount++;
+                FContext.frameStartTime = DateTime.Now;
 
-                if (!IsShuttingDown() && Window.Surface.IsNextFrameRendering())
+                WindowUpdate();
+                if (IsShuttingDown()) break;
+
+                if (Window.Surface.IsNextFrameRendering())
                 {
+                    isActive = true;
+
                     Window.Callbacks.OnBeginRender?.Invoke();
                     Window.RenderResources?.Draw();
-                    Window.Callbacks.OnEndRender?.Invoke();
-                    Window._isDirty = false;
-                    Window._fullRedraw = false;
+                    Window.Callbacks?.OnEndRender?.Invoke();
+                    if (IsShuttingDown()) break;
                 }
 
-                int sleepTime = (Window?.Properties?.IsWindowFocused ?? false) ? 2 : 8;
-                Thread.Sleep(sleepTime);
+                Window.Surface.RootViewPane?.OnEndFrame();
+
+                if (isActive || Window.LogicDispatcher.PendingCallsCount > 0 || Window.WindowDispatcher.PendingCallsCount > 0)
+                {
+                    lastActivity = currentTime;
+                    isTrimmed = false;
+                }
+
+                double idleTime = currentTime - lastActivity;
+                if (idleTime < IdleDelay)
+                {
+                    Thread.Sleep(Window.Properties.IsWindowFocused ? 2 : 8);
+                    continue;
+                }
+
+                if (!isTrimmed && idleTime > IdleTrimDelay)
+                {
+                    isTrimmed = true;
+                    Window.RenderResources?.TrimIdle();
+                }
+
+                // Nothing is moving. The states still have to be polled, but not faster than necessary.
+                // Any window message (mouse, keyboard...) ends the wait immediately
+                Win32APIs.MsgWaitForMultipleObjectsEx(0, IntPtr.Zero,
+                    Window.Properties.IsWindowVisible ? IdleInterval : HiddenInterval,
+                    0x04FF /* QS_ALLINPUT */, 0x0004 /* MWMO_INPUTAVAILABLE */);
             }
         }
+
+        // All in milliseconds
+        private const double IdleDelay = 250;
+        private const double IdleTrimDelay = 2000;
+        private const uint IdleInterval = 16;
+        private const uint HiddenInterval = 50;
 
         protected virtual void SetupLogic()
         {
@@ -91,6 +131,7 @@ namespace FenUISharp
             return false;
         }
 
+        // Not used at the moment, Begin runs the logic as well
         protected virtual void LoopLogic()
         {
             // Creating stopwatch for frame timing
@@ -189,6 +230,15 @@ namespace FenUISharp
             Window.CallUpdate();
             Window.Shape.UpdateShape();
 
+            // Clicks are part of the queued events. They have to use the current position and the object below it,
+            // not the ones of the last update
+            if (!isPaused)
+            {
+                Window.ClientMousePosition = Win32APIs.GetClientCursorPosition(Window.hWnd);
+                if (_cursorPosLastFrame != Window.ClientMousePosition)
+                    InteractiveSurface.CacheTopmost();
+            }
+
             // Execute queued logic events
             Window.LogicDispatcher.UpdateQueue(); // This MUST be executed as first in update
 
@@ -205,13 +255,13 @@ namespace FenUISharp
                 }
 
                 // Mouse position update
-                Window.ClientMousePosition = Win32APIs.GetClientCursorPosition(Window.hWnd);
                 if (_cursorPosLastFrame != Window.ClientMousePosition)
                 {
                     Window.Callbacks.OnMouseMove?.Invoke(Window.ClientMousePosition);
                     _cursorPosLastFrame = Window.ClientMousePosition;
                 }
 
+                Window.Callbacks.StateUpdates.UpdateAll();
                 Window.Callbacks.OnPreUpdate?.Invoke();
 
                 var tree = Window.Surface.RootViewPane?.Composition.GetZOrderedListOfEverything();

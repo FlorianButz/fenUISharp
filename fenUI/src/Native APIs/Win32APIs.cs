@@ -480,6 +480,9 @@ namespace FenUISharp.Native
         internal static extern bool PeekMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
 
         [DllImport("user32.dll")]
+        internal static extern uint MsgWaitForMultipleObjectsEx(uint nCount, IntPtr pHandles, uint dwMilliseconds, uint dwWakeMask, uint dwFlags);
+
+        [DllImport("user32.dll")]
         internal static extern bool TranslateMessage([In] ref MSG lpMsg);
 
         [DllImport("user32.dll")]

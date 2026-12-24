@@ -84,11 +84,23 @@ namespace FenUISharp.Objects
             _model.PaneRoot = this;
 
             _modelItems = _model.Create();
-            _modelItems.ForEach(x => { x.SetParent(this); });
+
+            // Objects that were already put into another object of this view have to stay there. A view may return them
+            // as well, moving them here would lose the layout and clipping of their actual parent
+            var items = new HashSet<UIObject>(_modelItems);
+            foreach (var item in _modelItems)
+                if (!IsInsideAny(item, items)) item.SetParent(this);
 
             _model.OnViewShown();
 
             Layout.RecursivelyUpdateLayout();
+        }
+
+        private static bool IsInsideAny(UIObject item, HashSet<UIObject> items)
+        {
+            for (var parent = item.Parent; parent != null; parent = parent.Parent)
+                if (items.Contains(parent)) return true;
+            return false;
         }
 
         public void SilentSetView(View view)

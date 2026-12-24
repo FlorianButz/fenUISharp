@@ -30,6 +30,35 @@ namespace FenUISharp.Objects
 
         internal List<BehaviorComponent> BehaviorComponents { get; private set; }
 
+        internal List<BackdropComponent> Backdrops { get; } = new(0);
+
+        /// <summary>
+        /// If the content behind this object is part of what it looks like
+        /// </summary>
+        internal bool DependsOnBackdrop
+        {
+            get
+            {
+                if (BackdropReach != null) return true;
+                foreach (var backdrop in Backdrops)
+                    if (backdrop.ReadsWindow) return true;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// If children are cut off at the bounds of this object
+        /// </summary>
+        internal virtual bool ClipsChildren
+        {
+            get
+            {
+                foreach (var behavior in BehaviorComponents)
+                    if (behavior is StackContentComponent { ContentClip: true, Enabled: true }) return true;
+                return false;
+            }
+        }
+
         public UIObject? Parent { get; private set; }
         public List<UIObject> Children { get; private set; }
 
@@ -44,7 +73,7 @@ namespace FenUISharp.Objects
         /// </summary>
         public bool DisableWhenOutOfParentBounds { get; set; } = true;
 
-        public bool GlobalEnabled { get => Enabled.CachedValue && (Parent?.Enabled.CachedValue ?? true); }
+        public bool GlobalEnabled { get => Enabled.CachedValue && (Parent?.GlobalEnabled ?? true); }
         public bool GlobalVisible { get => 
             Visible.CachedValue 
             && (Parent?.GlobalVisible ?? true) 
@@ -71,6 +100,29 @@ namespace FenUISharp.Objects
         public Invalidation InvalidationState { get; private set; } // TODO: Fix in the future that state will not represent a child update when it was added as parent after constructor
         public bool WindowRedrawThisObject { get; internal set; }
         public bool LayoutChangedThisFrame { get; internal set; }
+
+        /// <summary>
+        /// Set if all children have to be redrawn together with this object
+        /// </summary>
+        internal bool RedrawSubtree { get; set; }
+
+        /// <summary>
+        /// The window area this object covered when it was drawn the last time. Empty if it currently isn't on screen
+        /// </summary>
+        internal SKRect DrawnBounds { get; set; }
+
+        /// <summary>
+        /// Not null if this object shows the window content behind it (blur, glass). The value is the distance
+        /// around the object (in local units) from which pixels are sampled
+        /// </summary>
+        internal float? BackdropReach { get; private set; }
+
+        /// <summary>
+        /// Marks this object as depending on the content behind it. It is redrawn whenever something
+        /// behind it changes, and only then. Call this from a material instead of invalidating on every draw
+        /// </summary>
+        /// <param name="reach">Distance around the object from which pixels are sampled</param>
+        public void SetBackdropDependency(float? reach) => BackdropReach = reach;
         public bool LockInvalidation { get; set; }
         public bool SurfaceBlitFallback { get; set; } = true;
 
@@ -96,11 +148,11 @@ namespace FenUISharp.Objects
         public UIObject(Func<Vector2>? position = null, Func<Vector2>? size = null)
         {
             if (!FContext.IsValidContext()) throw new Exception("Invalid FenUISharp window context.");
-            FResourceCounter.uiObjectCount++;
+            Interlocked.Increment(ref FResourceCounter.uiObjectCount);
             _themeManager = FContext.GetCurrentWindow().WindowThemeManager;
             _themeManager.ThemeChanged += OnThemeChanged;
 
-            InstanceID = _lastInstanceID++;
+            InstanceID = Interlocked.Increment(ref _lastInstanceID) - 1; // Windows run on their own threads
 
             RenderMaterial = new(FContext.GetCurrentWindow().WindowThemeManager.CurrentTheme.DefaultMaterial, this, this);
 
@@ -139,6 +191,17 @@ namespace FenUISharp.Objects
         }
 
         private bool _insideParent = true;
+        internal bool IsInsideParent => !DisableWhenOutOfParentBounds || _insideParent;
+
+        /// <summary>
+        /// The rendered surface contains an outdated copy of the content behind this object
+        /// </summary>
+        internal void InvalidateBackdropSurface()
+        {
+            // Backdrop components draw directly to the window, only materials keep a copy
+            if (BackdropReach != null)
+                ObjectSurface.InvalidateSurface(Shape.LocalBounds, GlobalQuality, Padding.CachedValue);
+        }
 
         public void CheckIfInsideParent()
         {
@@ -229,7 +292,8 @@ namespace FenUISharp.Objects
             if (Parent != null)
             {
                 Parent.Children.Remove(this);
-                Parent.Invalidate(Invalidation.All);    
+                Parent.Invalidate(Invalidation.All);
+                ReportRemovedArea();
             } 
 
             // Make sure to automatically parent to the root view pane if parent is cleared. A UIObject should NEVER not have a parent (except the root)
@@ -245,7 +309,6 @@ namespace FenUISharp.Objects
             }
 
             // Invalidate z-order cache and per-Compositor children caches when structure changes
-            Compositor._zOrderCacheValid = false;
             Compositor.InvalidateChildrenCaches();
         }
 
@@ -253,11 +316,21 @@ namespace FenUISharp.Objects
         {
             if (Parent != null)
             {
+                ReportRemovedArea();
                 Parent.Invalidate(Invalidation.All);
                 Parent.Children.Remove(this);
                 Compositor.InvalidateChildrenCaches();
             }
             Parent = null;
+        }
+
+        // The object can overlap its parent's bounds, so redrawing the parent alone would leave parts of it behind
+        private void ReportRemovedArea()
+        {
+            if (DrawnBounds.IsEmpty) return;
+            if (FContext.IsValidContext())
+                FContext.GetCurrentWindow().Surface?.AddDirtyArea(DrawnBounds);
+            DrawnBounds = SKRect.Empty;
         }
 
         protected SKPaint GetRenderPaint()
@@ -357,6 +430,10 @@ namespace FenUISharp.Objects
             {
                 lateLayoutUpdate = true;
 
+                // The invalidation might have happened after the last update but before the last frame, which already
+                // used up the flag without showing the change
+                WindowRedrawThisObject = true;
+
                 // Make sure to only use the snapshot route if necessary
                 ObjectSurface.UseSnapshotBlit = !GlobalSurfaceBlitFallback || Transform.HasAnyRotationOrScale;
 
@@ -428,6 +505,7 @@ namespace FenUISharp.Objects
                 if (lateTransformUpdate)
                 {
                     lateTransformUpdate = false;
+                    WindowRedrawThisObject = true;
 
                     ClearInvalidation(Invalidation.TransformDirty);
                     DispatchBehaviorEvent(BehaviorEventType.BeforeLayout);
@@ -562,7 +640,11 @@ namespace FenUISharp.Objects
         }
 
         public bool HasVisibleChildren() 
-            => Children.Count != 0 && Children.Count(x => x.GlobalVisible && x.GlobalEnabled) != 0;
+        {
+            foreach (var child in Children)
+                if (child.GlobalVisible && child.GlobalEnabled) return true;
+            return false;
+        }
 
         public bool RenderThisFrame()
         {
@@ -579,6 +661,10 @@ namespace FenUISharp.Objects
             
             if (!RenderThisFrame()) return;
             if (canvas == null) return;
+
+            // Has to run before the image effects open a layer, there is nothing behind the object inside of it
+            if (LocalVisible.CachedValue)
+                foreach (var backdrop in Backdrops) backdrop.Draw(canvas);
 
             int? save = canvas?.Save();
             DispatchBehaviorEvent(BehaviorEventType.BeforeSurfaceDraw, canvas);
@@ -605,6 +691,20 @@ namespace FenUISharp.Objects
             if (save != null) canvas?.RestoreToCount(save.Value);
         }
 
+        private BehaviorComponent[]? _behaviorSnapshot;
+
+        internal void AddBehaviorComponent(BehaviorComponent component)
+        {
+            BehaviorComponents.Add(component);
+            _behaviorSnapshot = null;
+        }
+
+        internal void RemoveBehaviorComponent(BehaviorComponent component)
+        {
+            BehaviorComponents.Remove(component);
+            _behaviorSnapshot = null;
+        }
+
         internal void DispatchBehaviorEvent(BehaviorEventType type, object? data = null)
         {
             DispatchBehaviorEvent(type, out _, data);
@@ -615,7 +715,8 @@ namespace FenUISharp.Objects
             outData = data;
             if (IsDisposed) return;
             
-            foreach (var behavior in BehaviorComponents.ToList())
+            // Events are dispatched many times per object and tick, so only copy the list if it changed
+            foreach (var behavior in _behaviorSnapshot ??= BehaviorComponents.ToArray())
             {
                 if (behavior.Enabled)
                 {
@@ -628,7 +729,7 @@ namespace FenUISharp.Objects
         {
             Children?.ForEach(x => x.OnEndFrame());
             LayoutChangedThisFrame = false;
-            WindowRedrawThisObject = false;
+            // WindowRedrawThisObject is reset by the window surface once the object's area is part of a frame
         }
 
         public void Dispose()
@@ -655,6 +756,7 @@ namespace FenUISharp.Objects
                 foreach (var behavior in BehaviorComponents.ToList())
                     SafeDispose(behavior.GetType().Name, behavior.Dispose);
                 BehaviorComponents.Clear();
+                _behaviorSnapshot = null;
 
                 SafeDispose(nameof(Transform), () => Transform?.Dispose());
                 Transform = null;
@@ -675,15 +777,12 @@ namespace FenUISharp.Objects
             }
             finally
             {
-                // Invalidate z-order cache when objects are disposed
-                Compositor._zOrderCacheValid = false;
-            
                 RemoveFromParent();
 
                 ObjectSurface?.Dispose();
                 ObjectSurface = null;
 
-                FResourceCounter.uiObjectCount--;
+                Interlocked.Decrement(ref FResourceCounter.uiObjectCount);
                 IsDisposed = true;
                 OnDispose();
             }

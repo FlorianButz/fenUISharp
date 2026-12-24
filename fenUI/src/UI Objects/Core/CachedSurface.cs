@@ -12,6 +12,10 @@ namespace FenUISharp.Objects
         private SKImageInfo? _cachedImageInfo;
         private SKImage? _cachedSnapshot;
 
+        // The surface is still usable, but its content is outdated
+        private bool _contentDirty;
+        private int _initialSaveCount;
+
         private int padding = 0;
         private float quality = 1;
 
@@ -57,6 +61,8 @@ namespace FenUISharp.Objects
 
         private void FinalizeSurface(SKSurface surface)
         {
+            // Everything the draw action changes on the canvas can be reverted to this state if the surface is used again
+            _initialSaveCount = surface.Canvas.Save();
             surface.Canvas.Scale(quality, quality);
             surface.Canvas.Translate(padding, padding);
         }
@@ -70,7 +76,7 @@ namespace FenUISharp.Objects
         {
             lock (_drawLock)
             {
-                if (_cachedSurface != null && _cachedSurface.IsValid() && !_cachedSurface.WasRebuilt)
+                if (_cachedSurface != null && _cachedSurface.IsValid() && !_cachedSurface.WasRebuilt && !_contentDirty)
                     return _cachedSurface.SkiaSurface;
                 else
                 {
@@ -86,12 +92,25 @@ namespace FenUISharp.Objects
                         if (surface == null)
                             return null;
                     }
+                    else if (!_cachedSurface.WasRebuilt)
+                    {
+                        // Same size as before, so there's no need for a new texture. The snapshot has
+                        // to be released first, otherwise Skia copies the texture to keep it intact
+                        _cachedSnapshot?.Dispose();
+                        _cachedSnapshot = null;
+
+                        surface!.Canvas.RestoreToCount(_initialSaveCount);
+                        surface.Canvas.Clear(SKColors.Transparent);
+                        FinalizeSurface(surface);
+                    }
                     else
                     {
                         // The surface has been rebuilt and is blank
                         FinalizeSurface(_cachedSurface.SkiaSurface);
                         _cachedSurface.RemoveRebuiltFlag();
                     }
+
+                    _contentDirty = false;
 
                     var ppInfo = new PPInfo()
                     {
@@ -183,13 +202,6 @@ namespace FenUISharp.Objects
             {
                 if (LockInvalidation) return;
 
-                if (_cachedSurface != null)
-                {
-                    _cachedSurface?.SkiaSurface?.Canvas.Dispose();
-                    _cachedSurface?.Dispose();
-                    _cachedSurface = null;
-                }
-
                 quality = RMath.Clamp(quality, 0.01f, 4f);
 
                 float w = Math.Max(0, dimensions.Width);
@@ -202,6 +214,16 @@ namespace FenUISharp.Objects
                 this.quality = quality;
 
                 _cachedImageInfo = new SKImageInfo(width, height);
+                _contentDirty = true;
+
+                // Creating a texture is expensive. Animations render into the same size on every frame, so reuse it if possible
+                if (_cachedSurface != null && (_cachedSurface.Info.Width != width || _cachedSurface.Info.Height != height))
+                {
+                    _cachedSnapshot?.Dispose();
+                    _cachedSnapshot = null;
+                    _cachedSurface.Dispose();
+                    _cachedSurface = null;
+                }
             }
         }
 

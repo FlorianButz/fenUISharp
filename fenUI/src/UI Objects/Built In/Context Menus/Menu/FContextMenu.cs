@@ -10,27 +10,14 @@ namespace FenUISharp.Objects.Menus
     public enum FMenuBackdrop
     {
         /// <summary>
-        /// DWM transient window backdrop (Acrylic). Closest to the macOS menu vibrancy. Requires Windows 11
+        /// A live blur of everything behind the menu. Falls back to <see cref="Solid"/> if it's not available
+        /// (before Windows 11 or if transparency effects are disabled)
         /// </summary>
-        Acrylic,
+        Blur,
         /// <summary>
-        /// DWM Mica backdrop. Requires Windows 11
+        /// An opaque background
         /// </summary>
-        Mica,
-        /// <summary>
-        /// DWM Mica Alt (tabbed) backdrop. Requires Windows 11
-        /// </summary>
-        MicaAlt,
-        /// <summary>
-        /// No system backdrop, an opaque background drawn by FenUI
-        /// </summary>
-        Solid,
-        /// <summary>
-        /// EXPERIMENTAL: a fully transparent window with a live, DWM driven blur of whatever is behind it
-        /// (Windows.UI.Composition host backdrop) placed underneath the FenUI content. Unlike the DWM backdrops,
-        /// FenUI controls the shape, corner radius, border and shadow. Falls back to <see cref="Acrylic"/> if unavailable
-        /// </summary>
-        Composition
+        Solid
     }
 
     public enum FMenuAppearance { System, Light, Dark }
@@ -40,7 +27,7 @@ namespace FenUISharp.Objects.Menus
     /// </summary>
     public class FContextMenuStyle
     {
-        public FMenuBackdrop Backdrop { get; set; } = FMenuBackdrop.Acrylic;
+        public FMenuBackdrop Backdrop { get; set; } = FMenuBackdrop.Blur;
         public FMenuAppearance Appearance { get; set; } = FMenuAppearance.System;
 
         public FTypeface Typeface { get; set; } = FTypeface.Default;
@@ -73,12 +60,12 @@ namespace FenUISharp.Objects.Menus
         public float MaxWidth { get; set; } = 420f;
 
         /// <summary>
-        /// Corner radius of the menu. Only used by the Solid and Composition backdrop, the DWM backdrops use the system corner radius
+        /// Corner radius of the menu
         /// </summary>
         public float CornerRadius { get; set; } = 10f;
 
         /// <summary>
-        /// Composition backdrop only: space around the menu reserved for the drop shadow
+        /// Space around the menu reserved for the drop shadow
         /// </summary>
         public float ShadowMargin { get; set; } = 26f;
 
@@ -98,7 +85,7 @@ namespace FenUISharp.Objects.Menus
         public SKColor? AccentColor { get; set; } = null;
 
         /// <summary>
-        /// Optional color laid over the backdrop (any backdrop). Null uses a sensible default for the backdrop type
+        /// Optional color of the background, should be translucent for the blur to be visible. Null uses a sensible default for the backdrop type
         /// </summary>
         public SKColor? BackgroundTint { get; set; } = null;
 
@@ -108,7 +95,7 @@ namespace FenUISharp.Objects.Menus
     }
 
     /// <summary>
-    /// Shows <see cref="FMenu"/>s as native, macOS-like context menus in their own top level windows (with Acrylic / Mica backdrop).
+    /// Shows <see cref="FMenu"/>s as native, macOS-like context menus in their own top level windows, with a live blurred backdrop.
     /// </summary>
     /// <remarks>
     /// Every menu level lives in its own window on its own thread (like every FenUI window). You don't have to care about that:

@@ -50,7 +50,8 @@ namespace FenUISharp.Materials
             targetCanvas.DrawImage(windowArea, displayArea, sampling: new(SKFilterMode.Linear, SKMipmapMode.Linear), paint);
 
             targetCanvas.RestoreToCount(unmodified);
-            caller.Invalidate(UIObject.Invalidation.SurfaceDirty);
+            // Redraw once something behind it changes
+            caller.SetBackdropDependency(BlurRadius() * 3);
         }
     }
 }

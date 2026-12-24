@@ -11,7 +11,6 @@ namespace FenUISharp.Objects.Menus
     internal static class FMenuNative
     {
         internal const int WS_POPUP = unchecked((int)0x80000000);
-        internal const int WS_CAPTION = 0x00C00000;
         internal const int WS_EX_TOPMOST = 0x00000008;
         internal const int WS_EX_TOOLWINDOW = 0x00000080;
         internal const int WS_EX_NOACTIVATE = 0x08000000;
@@ -47,26 +46,13 @@ namespace FenUISharp.Objects.Menus
         internal const uint SWP_NOACTIVATE = 0x0010;
         internal const uint SWP_SHOWWINDOW = 0x0040;
         internal const uint SWP_NOZORDER = 0x0004;
-        internal const uint SWP_FRAMECHANGED = 0x0020;
-
-        internal const uint WM_NCCALCSIZE = 0x0083;
-        internal const uint WM_NCDESTROY = 0x0082;
 
         // DWM
         internal const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
         internal const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
         internal const int DWMWA_BORDER_COLOR = 34;
-        internal const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
 
         internal const int DWMWCP_DONOTROUND = 1;
-        internal const int DWMWCP_ROUND = 2;
-        internal const int DWMWCP_ROUNDSMALL = 3;
-
-        internal const int DWMSBT_NONE = 1;
-        internal const int DWMSBT_MAINWINDOW = 2;      // Mica
-        internal const int DWMSBT_TRANSIENTWINDOW = 3; // Acrylic
-        internal const int DWMSBT_TABBEDWINDOW = 4;    // Mica Alt
-
         internal const uint DWMWA_COLOR_NONE = 0xFFFFFFFE;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -103,19 +89,6 @@ namespace FenUISharp.Objects.Menus
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static extern bool IsWindow(IntPtr hWnd);
 
-        internal delegate IntPtr SUBCLASSPROC(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr idSubclass, UIntPtr refData);
-
-        [DllImport("comctl32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool SetWindowSubclass(IntPtr hWnd, SUBCLASSPROC proc, UIntPtr idSubclass, UIntPtr refData);
-
-        [DllImport("comctl32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool RemoveWindowSubclass(IntPtr hWnd, SUBCLASSPROC proc, UIntPtr idSubclass);
-
-        [DllImport("comctl32.dll")]
-        internal static extern IntPtr DefSubclassProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
@@ -123,9 +96,6 @@ namespace FenUISharp.Objects.Menus
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
-        [DllImport("user32.dll")]
-        internal static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -143,9 +113,6 @@ namespace FenUISharp.Objects.Menus
 
         [DllImport("dwmapi.dll")]
         internal static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
-
-        [DllImport("dwmapi.dll")]
-        internal static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS margins);
 
         [DllImport("dwmapi.dll")]
         internal static extern int DwmGetColorizationColor(out uint color, [MarshalAs(UnmanagedType.Bool)] out bool opaque);
@@ -182,8 +149,6 @@ namespace FenUISharp.Objects.Menus
 
             return (scale, info.rcWork);
         }
-
-        internal static bool IsWindows11OrGreater => Environment.OSVersion.Version.Build >= 22000;
 
         internal static bool SystemUsesDarkTheme()
         {

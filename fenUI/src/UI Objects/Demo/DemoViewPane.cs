@@ -45,6 +45,21 @@ namespace FenUISharp.Objects
             ContextMenuDemo.AddSection(panel);
 
             {
+                FText title = new(TextModelFactory.CreateBasic("Backdrop", 20, bold: true), size: () => new Vector2(200, 75));
+                title.SetParent(panel);
+
+                // Everything drawn by the window is cut out behind this panel, so only the desktop is visible
+                FBackdropPanel backdropPanel = new(size: () => new(500, 150), source: BackdropSource.Desktop);
+                backdropPanel.SetParent(panel);
+
+                FText text = new(TextModelFactory.CreateBasic("Live blur of the desktop, cut to the shape of the panel"), size: () => new(400, 50));
+                text.SetParent(backdropPanel);
+
+                FSimpleButton openWindow = new(new FText(TextModelFactory.CreateBasic("Open Borderless Window")), () => BackdropWindowDemo.Open(FContext.GetCurrentWindow()));
+                openWindow.SetParent(panel);
+            }
+
+            {
                 FText title = new(TextModelFactory.CreateBasic("Images", 20, bold: true), size: () => new Vector2(200, 75));
                 title.SetParent(panel);
 
@@ -318,6 +333,9 @@ namespace FenUISharp.Objects
 
                 FColorPatch colorPatch = new(SKColors.Red);
                 colorPatch.SetParent(subpanel);
+
+                FColorPatch opaqueColorPatch = new(SKColors.DodgerBlue) { SupportsAlpha = false };
+                opaqueColorPatch.SetParent(subpanel);
 
                 FTextInputField textInputField = new(new FText(TextModelFactory.CreateBasic("")));
                 textInputField.SetParent(subpanel);

@@ -21,7 +21,9 @@ namespace FenUISharp.Objects
         public State<SKRect> GlobalSurface { get; init; }
         private Dispatcher Dispatcher { get; init; }
 
-        private string uniqueID = Guid.NewGuid().ToString();
+        // Used on every mouse move, so don't build the strings again each time
+        private readonly string _scrollEventID;
+        private readonly string _moveEventID;
 
         private FWindowCallbacks _callbacks;
 
@@ -106,6 +108,10 @@ namespace FenUISharp.Objects
             GlobalSurface = new(globalSurface, owner, (x) => { });
             this.Dispatcher = dispatcher;
 
+            string uniqueID = Guid.NewGuid().ToString();
+            _scrollEventID = $"{uniqueID}-mousescroll";
+            _moveEventID = $"{uniqueID}-mousemove";
+
             ExtendInteractionRadius = new(() => 2, owner, (x) => { });
             IgnoreInteractions = new(() => false, owner, (x) => { });
             IgnoreChildInteractions = new(() => false, owner, (x) => { });
@@ -117,6 +123,12 @@ namespace FenUISharp.Objects
             _callbacks.ClientMouseAction += FuncOnMouseAction;
             _callbacks.OnMouseScroll += Global_FuncOnMouseScroll;
             _callbacks.OnMouseMove += Global_FuncOnMouseMove;
+        }
+
+        internal static void CacheTopmost()
+        {
+            CacheTopmostMouseAction();
+            CacheTopmostMouseScroll();
         }
 
         internal static void CacheTopmostMouseAction()
@@ -150,8 +162,10 @@ namespace FenUISharp.Objects
 
             _topmostSurfaceMouseScroll = null;
 
-            foreach (var obj in ordered)
+            // Front-to-back as well, the topmost one gets the event
+            for (int i = ordered.Count - 1; i >= 0; i--)
             {
+                var obj = ordered[i];
                 if (obj.IsDisposed) continue;
                 var surface = obj.InteractiveSurface;
                 if (surface != null &&
@@ -177,7 +191,7 @@ namespace FenUISharp.Objects
             if (!capturedOwner.GlobalEnabled || !capturedOwner.GlobalVisible) return;
 
             _lastDelta += obj;
-            Dispatcher.InvokeWithID(() => FuncOnMouseScroll(), $"{uniqueID}-mousescroll");
+            Dispatcher.InvokeWithID(FuncOnMouseScroll, _scrollEventID);
         }
 
         private void Global_FuncOnMouseMove(Vector2 vector)
@@ -190,7 +204,7 @@ namespace FenUISharp.Objects
             if (capturedOwner == null) return;
             if (!capturedOwner.GlobalEnabled || !capturedOwner.GlobalVisible) return;
 
-            Dispatcher.InvokeWithID(() => FuncOnMouseMove(), $"{uniqueID}-mousemove");
+            Dispatcher.InvokeWithID(FuncOnMouseMove, _moveEventID);
         }
 
         private void FuncOnMouseScroll()
@@ -202,10 +216,13 @@ namespace FenUISharp.Objects
 
             if (capturedOwner == null) return;
             if (!capturedOwner.GlobalEnabled || !capturedOwner.GlobalVisible) return;
-            if (!TestIfTopMost_MouseScrolling()) return;
 
-            OnMouseScroll?.Invoke(_lastDelta);
+            // Also reset if something else is on top, otherwise everything missed is scrolled at once later on
+            float delta = _lastDelta;
             _lastDelta = 0;
+
+            if (!TestIfTopMost_MouseScrolling()) return;
+            OnMouseScroll?.Invoke(delta);
         }
 
         private void FuncOnMouseMove()
@@ -345,8 +362,13 @@ namespace FenUISharp.Objects
             // Check if this object is enabled and visible
             if (!owner.GlobalEnabled || !owner.GlobalVisible) return false;
 
-            // return GetGlobalInteractionRect().Contains(point.x, point.y);
-            return GetGlobalInteractionRect().Contains(point.x, point.y) && (owner.Parent != null ? owner.Parent.InteractiveSurface.TestForGlobalPoint(point) : true);
+            if (!GetGlobalInteractionRect().Contains(point.x, point.y)) return false;
+
+            // Everything visible can be targeted, so parents only matter if they cut off their children
+            for (var parent = owner.Parent; parent != null; parent = parent.Parent)
+                if (parent.ClipsChildren && !parent.InteractiveSurface.GetGlobalInteractionRect().Contains(point.x, point.y)) return false;
+
+            return true;
         }
 
         private bool TestIfTopMost_MouseInteraction()

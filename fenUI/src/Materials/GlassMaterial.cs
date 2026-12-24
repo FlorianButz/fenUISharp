@@ -309,7 +309,8 @@ namespace FenUISharp.Materials
                 res.WaitForGpu();
             }
 
-            caller.Invalidate(UIObject.Invalidation.SurfaceDirty);
+            // Redraw once something behind it changes
+            caller.SetBackdropDependency(0);
         }
     }
 }

@@ -5,12 +5,17 @@ using SkiaSharp;
 
 namespace FenUISharp.Behavior.RuntimeEffects
 {
-    public struct DropShadowInfo
+    public struct DropShadowInfo : IEquatable<DropShadowInfo>
     {
         public float radius;
         public Vector2 offset;
         public SKColor color;
         public int overdraw;
+
+        public readonly bool Equals(DropShadowInfo other)
+            => radius == other.radius && offset == other.offset && color == other.color && overdraw == other.overdraw;
+        public override readonly bool Equals(object? obj) => obj is DropShadowInfo other && Equals(other);
+        public override readonly int GetHashCode() => HashCode.Combine(radius, offset, color, overdraw);
     }
 
     public class ImageEffects : BehaviorComponent, IStateListener
@@ -71,6 +76,7 @@ namespace FenUISharp.Behavior.RuntimeEffects
         }
 
         private bool _valuesChanged = true;
+        private bool _usedLayer;
         private int? _savedLayer;
         private int? _savedLayerSelf;
         private SKPaint? _filterPaint;
@@ -102,6 +108,19 @@ namespace FenUISharp.Behavior.RuntimeEffects
             // Tries to pick the best performing path
             switch (type)
             {
+                case BehaviorEventType.AfterUpdate:
+                {
+                    // Without visible children the effects are baked into the object's surface, otherwise they are applied
+                    // to a layer containing the children. Switching between the two requires a new surface
+                    bool usesLayer = capturedOwner.HasVisibleChildren();
+                    if (_usedLayer != usesLayer && AreEffectsApplied())
+                    {
+                        capturedOwner.RedrawSubtree = true;
+                        capturedOwner.Invalidate(UIObject.Invalidation.SurfaceDirty);
+                    }
+                    _usedLayer = usesLayer;
+                    break;
+                }
                 case BehaviorEventType.BeforeSurfaceDraw:
                 {
                     if (data == null || !AreEffectsApplied() || !capturedOwner.HasVisibleChildren()) return;
@@ -254,6 +273,18 @@ namespace FenUISharp.Behavior.RuntimeEffects
                 (selfAffecting && selfopacity != 1f);
         }
 
+        internal override float LayerSpread
+        {
+            get
+            {
+                float spread = BlurRadius.CachedValue * 3;
+                var shadow = DropShadow.CachedValue;
+                if (shadow.radius != 0 && shadow.color.Alpha != 0)
+                    spread += shadow.radius * 3 + MathF.Max(MathF.Abs(shadow.offset.x), MathF.Abs(shadow.offset.y));
+                return spread;
+            }
+        }
+
         public int GetPadding()
         {
             return (int)MathF.Max(BlurRadius.CachedValue, 0);
@@ -262,6 +293,7 @@ namespace FenUISharp.Behavior.RuntimeEffects
         public void OnInternalStateChanged<T>(T value)
         {
             _valuesChanged = true;
+            if (Owner != null) Owner.RedrawSubtree = true; // The effects apply to all children too
             Owner?.Invalidate(UIObject.Invalidation.SurfaceDirty);
         }
     }

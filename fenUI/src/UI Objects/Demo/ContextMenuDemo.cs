@@ -162,11 +162,8 @@ namespace FenUISharp.Objects
             // Backdrop selection
             FSegmentedControl backdrops = new(new(new()
             {
-                [TextModelFactory.CreateBasic("Acrylic")] = _ => FContextMenu.DefaultStyle.Backdrop = FMenuBackdrop.Acrylic,
-                [TextModelFactory.CreateBasic("Mica")] = _ => FContextMenu.DefaultStyle.Backdrop = FMenuBackdrop.Mica,
-                [TextModelFactory.CreateBasic("Mica Alt")] = _ => FContextMenu.DefaultStyle.Backdrop = FMenuBackdrop.MicaAlt,
-                [TextModelFactory.CreateBasic("Solid")] = _ => FContextMenu.DefaultStyle.Backdrop = FMenuBackdrop.Solid,
-                [TextModelFactory.CreateBasic("Composition")] = _ => FContextMenu.DefaultStyle.Backdrop = FMenuBackdrop.Composition
+                [TextModelFactory.CreateBasic("Blur")] = _ => FContextMenu.DefaultStyle.Backdrop = FMenuBackdrop.Blur,
+                [TextModelFactory.CreateBasic("Solid")] = _ => FContextMenu.DefaultStyle.Backdrop = FMenuBackdrop.Solid
             }), (int)FContextMenu.DefaultStyle.Backdrop);
             backdrops.SetParent(subpanel);
 

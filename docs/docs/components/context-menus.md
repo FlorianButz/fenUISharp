@@ -70,7 +70,7 @@ Modeled after macOS:
 ### Styling
 
 ```csharp
-FContextMenu.DefaultStyle.Backdrop = FMenuBackdrop.Acrylic; // Acrylic, Mica, MicaAlt, Solid, Composition
+FContextMenu.DefaultStyle.Backdrop = FMenuBackdrop.Blur; // Blur (default) or Solid
 FContextMenu.DefaultStyle.Appearance = FMenuAppearance.System; // System, Light, Dark
 FContextMenu.DefaultStyle.AccentColor = null; // null = Windows accent color
 

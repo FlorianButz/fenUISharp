@@ -2,7 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace FenUISharp.Mathematics {
 
-    public struct Vector2
+    public struct Vector2 : IEquatable<Vector2>
     {
         public float x, y;
 
@@ -23,6 +23,9 @@ namespace FenUISharp.Mathematics {
             this.x = v.x;
             this.y = v.y;
         }
+
+        // Avoids boxing in every generic comparison (e.g. State<Vector2>)
+        public readonly bool Equals(Vector2 other) => x.Equals(other.x) && y.Equals(other.y);
 
         public void Swap()
         {

@@ -36,7 +36,8 @@ namespace FenUISharp
         private GRBackendTexture? _backendTexture;
         private SKSurface? _surface;
 
-        private ID3D12Resource? _lastBackBuffer;
+        // Fetching them creates new COM wrappers, so keep them until the swap chain gets resized
+        private readonly ID3D12Resource?[] _backBuffers = new ID3D12Resource?[2];
 
         public SKSurface? Surface => _surface;
 
@@ -60,7 +61,7 @@ namespace FenUISharp
         private List<FAdditionalSurface> _additionalSurfaces = new();
 
         /// <summary>
-        /// Maximum bytes Skia may keep in its GPU resource cache for this window
+        /// Maximum bytes Skia may keep in its GPU resource caches. This budget is shared by all windows of the process
         /// </summary>
         public static long ResourceCacheLimitBytes { get; set; } = 96L * 1024 * 1024;
 
@@ -77,7 +78,7 @@ namespace FenUISharp
         {
             Window = window;
             DrawAction = drawAction;
-            FResourceCounter.winResourcesCount++;
+            Interlocked.Increment(ref FResourceCounter.winResourcesCount);
 
             var dxcc = DirectCompositionContext.Instance;
             // ClientSize is in logical (DPI scaled) units, the swap chain needs physical pixels like every later resize
@@ -92,7 +93,7 @@ namespace FenUISharp
             _backendContext = CreateBackendContext();
             grContext = SkiaDirectCompositionContext.CreateGrContext(_backendContext);
 
-            grContext.SetResourceCacheLimit(ResourceCacheLimitBytes);
+            UpdateCacheLimit();
             CreateSwapChainAndDComp();
             CreateCommandObjects();
             InitFence();
@@ -274,9 +275,7 @@ namespace FenUISharp
 
                 var dxcc = DirectCompositionContext.Instance;
 
-                _lastBackBuffer?.Dispose();
-                _lastBackBuffer = null;
-
+                ReleaseBackBuffers();
                 DisposeRenderTarget();
 
                 WaitForGpu();
@@ -292,8 +291,9 @@ namespace FenUISharp
                 _resourcesNeedRecreation = true;
                 EnsureResourcesCreated();
 
+                // The additional surfaces don't depend on the window size and the GRContext stays the same, so they remain
+                // valid. Rebuilding all of them made every object of the window render again on each resize step
                 OnRebuildAdditionals?.Invoke();
-                _additionalSurfaces.ToList().ForEach(x => x.RebuildSurface());
 
                 RootVisual?.SetContent(SwapChain);
                 _dcompDevice.Commit();
@@ -432,10 +432,9 @@ namespace FenUISharp
                 _surface.Flush();
                 grContext?.Submit(false);
 
-                _lastBackBuffer?.Dispose();
-                var backBuffer = SwapChain?.GetBuffer<ID3D12Resource>(SwapChain.CurrentBackBufferIndex)
-                    ?? throw new NullReferenceException("SwapChain null");
-                _lastBackBuffer = backBuffer;
+                if (SwapChain == null) throw new NullReferenceException("SwapChain null");
+                uint bufferIndex = SwapChain.CurrentBackBufferIndex;
+                var backBuffer = _backBuffers[bufferIndex] ??= SwapChain.GetBuffer<ID3D12Resource>(bufferIndex);
 
                 _commandAllocator?.Reset();
                 _commandList?.Reset(_commandAllocator, null);
@@ -477,6 +476,7 @@ namespace FenUISharp
             catch (Exception ex)
             {
                 FLogger.Error($"Exception in WindowRenderResources.Draw: {ex.Message}");
+                Window.Redraw(); // The frame is incomplete, try again
             }
             finally
             {
@@ -490,9 +490,49 @@ namespace FenUISharp
         /// </summary>
         public void RequestTrim() => _trimRequested = true;
 
+        /// <summary>
+        /// Called once the window hasn't changed for some time. Releases everything that is only needed while drawing
+        /// </summary>
+        internal void TrimIdle()
+        {
+            if (_isDisposed || grContext == null || !Monitor.TryEnter(_resourceLock, 0)) return;
+            try
+            {
+                WaitForGpu();
+                grContext.PurgeUnlockedResources(false);
+            }
+            catch (Exception ex) { FLogger.Error($"Failed to trim GPU resources: {ex.Message}"); }
+            finally { Monitor.Exit(_resourceLock); }
+        }
+
+        private long _currentCacheLimit;
+
+        // A GRContext can't be shared between threads, so every window has its own cache. Split the budget between them,
+        // but always leave enough for a few layers with the size of the window. Otherwise they'd be recreated every frame
+        private void UpdateCacheLimit()
+        {
+            long limit = Math.Max(
+                ResourceCacheLimitBytes / Math.Max(1, FResourceCounter.winResourcesCount),
+                Math.Min(ResourceCacheLimitBytes, (long)_width * _height * 4 * 4));
+
+            if (limit == _currentCacheLimit) return;
+            _currentCacheLimit = limit;
+            grContext?.SetResourceCacheLimit(limit);
+        }
+
+        private void ReleaseBackBuffers()
+        {
+            for (int i = 0; i < _backBuffers.Length; i++)
+            {
+                _backBuffers[i]?.Dispose();
+                _backBuffers[i] = null;
+            }
+        }
+
         private void PurgeCachedResources()
         {
             if (grContext == null) return;
+            UpdateCacheLimit();
 
             try
             {
@@ -672,7 +712,7 @@ namespace FenUISharp
             if (_isDisposed) return;
             _isDisposed = true;
 
-            FResourceCounter.winResourcesCount--;
+            Interlocked.Decrement(ref FResourceCounter.winResourcesCount);
 
             FLogger.Log<WindowRenderResources>($"Disposing WindowRenderResources for {Window.hWnd}...");
 
@@ -704,8 +744,7 @@ namespace FenUISharp
                 try { DisposeRenderTarget(); }
                 catch { FLogger.Error("DisposeRenderTarget failed, continuing cleanup..."); }
 
-                try { _lastBackBuffer?.Dispose(); } catch { }
-                _lastBackBuffer = null;
+                try { ReleaseBackBuffers(); } catch { }
 
                 if (grContext != null)
                 {

@@ -75,6 +75,9 @@ namespace FenUISharp.Objects
             InteractiveSurface.IgnoreInteractions.SetStaticState(true);
             InteractiveSurface.IgnoreChildInteractions.SetStaticState(true);
 
+            // Never click through to the objects below, even without a layout
+            InteractiveSurface.EnableMouseActions.SetStaticState(true);
+
             LayoutObject layoutObject = new(this);
             layoutObject.IgnoreParentLayout.SetStaticState(true);
             CornerRadius.SetStaticState(10f);
@@ -112,6 +115,17 @@ namespace FenUISharp.Objects
             });
         }
 
+        /// <summary>
+        /// Shows a live blur of everything behind the popup instead of the solid panel
+        /// </summary>
+        public Behavior.BackdropComponent UseBackdrop(Func<SKColor>? tint = null)
+        {
+            var material = new Materials.BackdropMaterial();
+            if (tint != null) material.Tint = tint;
+            RenderMaterial.Value = () => material;
+            return new(this);
+        }
+
         public void ToggleShow(Func<Vector2>? targetPoint = null)
         {
             if (IsShowing) Close();
@@ -138,6 +152,7 @@ namespace FenUISharp.Objects
             // Recalculate the layout
             FContext.GetCurrentDispatcher().InvokeLater(() =>
             {
+                if (IsDisposed) return;
                 layout?.FullUpdateLayout();
                 Children.ForEach(x => x.Invalidate(Invalidation.TransformDirty));
 
@@ -155,6 +170,7 @@ namespace FenUISharp.Objects
             // Make sure to enable the required components
             FContext.GetCurrentDispatcher().InvokeLater(() =>
             {
+                if (IsDisposed) return;
                 InteractiveSurface.IgnoreInteractions.SetStaticState(false);
                 InteractiveSurface.IgnoreChildInteractions.SetStaticState(false);
                 Visible.SetStaticState(true);
@@ -194,7 +210,7 @@ namespace FenUISharp.Objects
                 }, 1L);
                 onComplete?.Invoke();
                 OnCompleteAnim();
-                if (DisposeOnClose) FContext.GetCurrentDispatcher().Invoke(() => Dispose());
+                if (DisposeOnClose) FContext.GetCurrentDispatcher().Invoke(() => { if (!IsDisposed) Dispose(); });
             };
             _inAnimation.Start();
         }
@@ -206,7 +222,7 @@ namespace FenUISharp.Objects
 
         void OnStartAnim()
         {
-            FContext.GetCurrentDispatcher().InvokeLater(() => Children.ToList().ForEach(x => x.Invalidate(Invalidation.All)), 1L);
+            FContext.GetCurrentDispatcher().InvokeLater(() => { if (!IsDisposed) Children.ToList().ForEach(x => x.Invalidate(Invalidation.All)); }, 1L);
             _inAnimation.OnComplete = OnCompleteAnim; // Reset
 
             layout?.FullUpdateLayout();
@@ -217,7 +233,9 @@ namespace FenUISharp.Objects
             base.LateUpdate();
 
             // IMPORTANT: Reset (this instance of the) rect of the window to 0, 0 pos as it has to be in client coordinates
-            GlobalBounds = new SKRect(0, 0, FContext.GetCurrentWindow().Shape.Bounds.Width, FContext.GetCurrentWindow().Shape.Bounds.Height);
+            var window = FContext.GetCurrentWindow();
+            float scale = window.WindowScale * window.Shape.WindowDPIScale; // The client size is in logical units
+            GlobalBounds = new SKRect(0, 0, window.Shape.ClientSize.x * scale, window.Shape.ClientSize.y * scale);
 
             // Calc
             GetTailSpecifics(out Vector2 basePoint, out float degrees);
@@ -345,6 +363,17 @@ namespace FenUISharp.Objects
 
             // Draw base everywhere except tail
             base.Render(canvas);
+        }
+
+        protected internal override SKPath GetBackdropPath()
+        {
+            var panel = base.GetBackdropPath();
+            if (!HasTail || tailPath == null) return panel;
+
+            var combined = panel.Op(tailPath, SKPathOp.Union);
+            if (combined == null) return panel;
+            panel.Dispose();
+            return combined;
         }
 
         public SKPath GetTailClip(SKPoint middlePoint, float rotationDegrees = 0f)
