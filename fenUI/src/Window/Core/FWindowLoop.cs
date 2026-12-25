@@ -69,7 +69,12 @@ namespace FenUISharp
                 FContext.CurrentFrameCount++;
                 FContext.frameStartTime = DateTime.Now;
 
-                WindowUpdate();
+                try { WindowUpdate(); }
+                catch (Exception e)
+                {
+                    if (IsShuttingDown() || !(Window.ExceptionHandler?.Invoke(e) ?? false)) throw;
+                    Window.FullRedraw();
+                }
                 if (IsShuttingDown()) break;
 
                 if (Window.Surface.IsNextFrameRendering())

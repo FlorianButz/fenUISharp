@@ -80,6 +80,12 @@ namespace FenUISharp.Objects.Menus
         public bool BlinkOnSelect { get; set; } = true;
 
         /// <summary>
+        /// Seconds the menu takes to fade out after an item was selected, like macOS does. The item is invoked right away,
+        /// it doesn't wait for the fade. 0 closes the menu instantly
+        /// </summary>
+        public float FadeOutDuration { get; set; } = 0.2f;
+
+        /// <summary>
         /// Highlight color. Null uses the Windows accent color
         /// </summary>
         public SKColor? AccentColor { get; set; } = null;

@@ -28,7 +28,18 @@ namespace FenUISharp.Objects
 
         private int lastSelection = -1;
 
+        private bool _isUserChange = true;
+
+        public int SelectedIndex => buttonGroup.LatestSelection;
+
+        /// <summary>
+        /// Only invoked if the user changed the selection
+        /// </summary>
         public Action<int>? OnUserSelectionChanged { get; set; }
+
+        /// <summary>
+        /// Invoked on every change
+        /// </summary>
         public Action<int>? OnSelectionChanged { get; set; }
 
         public FSegmentedControl(SelectPaneModel model, int initiallySelected)
@@ -46,7 +57,6 @@ namespace FenUISharp.Objects
 
             buttonGroup.OnUserSelectionChanged += (x) => OnSlcChanged(buttonGroup.LatestSelection);
             buttonGroup.OnUserSelectionChanged += (x) => OnAnySlcChanged(buttonGroup.LatestSelection);
-            buttonGroup.OnSelectionChanged += (x) => OnSelectionChanged?.Invoke(buttonGroup.LatestSelection);
             buttonGroup.OnSelectionChanged += (x) => OnAnySlcChanged(buttonGroup.LatestSelection);
 
             InteractiveSurface.MouseInteractionCallbackOnChildMouseInteraction = true;
@@ -68,12 +78,15 @@ namespace FenUISharp.Objects
 
         public void SetSelected(int index)
         {
-            buttonGroup.Buttons[index].SetSelected(true);
+            _isUserChange = false;
+            try { buttonGroup.Select(index); }
+            finally { _isUserChange = true; }
         }
 
         public void SilentSetSelected(int index)
         {
-            buttonGroup.Buttons[index].SilentSetSelected(true);
+            lastSelection = index; // Nothing is reported if it doesn't change
+            SetSelected(index);
 
             var globalBounds = buttonGroup.Buttons[buttonGroup.LatestSelection].Shape.GlobalBounds;
             globalBounds.Inflate(-buttonGroup.Buttons[buttonGroup.LatestSelection].Padding.CachedValue, -buttonGroup.Buttons[buttonGroup.LatestSelection].Padding.CachedValue);
@@ -87,16 +100,15 @@ namespace FenUISharp.Objects
 
         private void OnSlcChanged(int index)
         {
-            int beforeSelection = lastSelection;
-
             FSegmentedSelectionPaneSelectableButton selectedButton = (FSegmentedSelectionPaneSelectableButton)buttonGroup.Buttons[index];
             instantiatedTextButtons.TryGetValue(selectedButton, out var action);
 
             if (lastSelection != index)
             {
                 action?.Invoke(index);
-                OnSelectionChanged?.Invoke(index);
                 lastSelection = index;
+                OnSelectionChanged?.Invoke(index);
+                if (_isUserChange) OnUserSelectionChanged?.Invoke(index);
             }
         }
 

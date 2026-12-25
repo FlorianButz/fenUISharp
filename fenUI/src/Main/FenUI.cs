@@ -78,7 +78,11 @@ namespace FenUISharp
                 // This will fail if the crash handler is still running. However never replacing it is not a solution, so just silently let it fail
                 try
                 {
-                    ContentExtractor.ExtractToFile(
+                    // If the app comes with its own .NET, the crash handler has to use the same one. There may be no other
+                    var ownRuntimeConfigPath = Path.Combine(AppContext.BaseDirectory, $"{Assembly.GetEntryAssembly()?.GetName().Name}.runtimeconfig.json");
+                    if (File.Exists(ownRuntimeConfigPath) && File.ReadAllText(ownRuntimeConfigPath).Contains("\"includedFrameworks\""))
+                        File.Copy(ownRuntimeConfigPath, crashHandlerRuntimeConfigPath, overwrite: true);
+                    else ContentExtractor.ExtractToFile(
                         "fenUICrashHandler.runtimeconfig.json",
                         destinationPath: crashHandlerRuntimeConfigPath,
                         overwrite: true

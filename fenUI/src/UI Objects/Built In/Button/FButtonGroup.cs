@@ -29,6 +29,7 @@ namespace FenUISharp.Objects.Buttons
 
         public void Select(SelectableButton button)
         {
+            button.SetSelected(true);
             if (!AllowMultiSelect) Buttons.ForEach(x => { if (x != button && x.IsSelected) x.SetSelected(false); });
             UpdateButtonGroup();
 

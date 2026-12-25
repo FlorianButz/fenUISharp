@@ -164,6 +164,8 @@ namespace FenUISharp.Objects.Text.Layout
             float bounceProgress = bounceEasing(progress);
             float verticalOffset = (1 - bounceProgress) * (MechanicalBounce + state.BounceOffset);
             
+            glyph.IsMoving = progress < 1;
+            glyph.RestPosition = state.OriginalPosition;
             glyph.Position = new SKPoint(
                 state.OriginalPosition.X,
                 state.OriginalPosition.Y - verticalOffset

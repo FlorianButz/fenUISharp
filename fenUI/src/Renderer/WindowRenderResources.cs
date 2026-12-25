@@ -20,6 +20,8 @@ namespace FenUISharp
         public IDXGISwapChain? TempSwap { get; private set; }
 
         private IDCompositionDevice _dcompDevice = null!;
+        private IDCompositionEffectGroup? _opacityEffect;
+        private IDCompositionScaleTransform? _scaleTransform;
         private ID3D12CommandQueue? _commandQueue;
         private ID3D12CommandAllocator? _commandAllocator;
         private ID3D12GraphicsCommandList? _commandList;
@@ -167,6 +169,43 @@ namespace FenUISharp
             SwapChain = TempSwap.QueryInterface<IDXGISwapChain3>();
 
             RootVisual?.SetContent(SwapChain);
+            _dcompDevice.Commit();
+        }
+
+        /// <summary>
+        /// Fades the finished content of the window. Done by the DWM, so nothing has to be rendered again
+        /// </summary>
+        internal void SetOpacity(float opacity)
+        {
+            if (_isDisposed || RootVisual == null) return;
+
+            if (_opacityEffect == null)
+            {
+                _opacityEffect = _dcompDevice.CreateEffectGroup();
+                RootVisual.SetEffect(_opacityEffect);
+            }
+            _opacityEffect.SetOpacity(opacity);
+            _dcompDevice.Commit();
+        }
+
+        /// <summary>
+        /// Scales the finished content of the window. Done by the DWM as well
+        /// </summary>
+        /// <param name="center">In physical pixels</param>
+        internal void SetTransformScale(Vector2 scale, Vector2 center)
+        {
+            if (_isDisposed || RootVisual == null) return;
+
+            if (_scaleTransform == null)
+            {
+                _scaleTransform = _dcompDevice.CreateScaleTransform();
+                RootVisual.SetTransform(_scaleTransform);
+                RootVisual.SetBitmapInterpolationMode(BitmapInterpolationMode.Linear);
+            }
+            _scaleTransform.SetCenterX(center.x);
+            _scaleTransform.SetCenterY(center.y);
+            _scaleTransform.SetScaleX(scale.x);
+            _scaleTransform.SetScaleY(scale.y);
             _dcompDevice.Commit();
         }
 
@@ -476,6 +515,7 @@ namespace FenUISharp
             catch (Exception ex)
             {
                 FLogger.Error($"Exception in WindowRenderResources.Draw: {ex.Message}");
+                Window.LogicDispatcher.Invoke(() => Window.ExceptionHandler?.Invoke(ex));
                 Window.Redraw(); // The frame is incomplete, try again
             }
             finally
@@ -798,6 +838,10 @@ namespace FenUISharp
                 try { TempSwap?.Dispose(); } catch { }
                 TempSwap = null;
 
+                try { _opacityEffect?.Dispose(); } catch { }
+                _opacityEffect = null;
+                try { _scaleTransform?.Dispose(); } catch { }
+                _scaleTransform = null;
                 try { RootVisual?.Dispose(); } catch { }
                 RootVisual = null;
                 try { DCompTarget?.Dispose(); } catch { }

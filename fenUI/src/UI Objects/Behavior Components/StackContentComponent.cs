@@ -71,7 +71,7 @@ namespace FenUISharp.Behavior
             Gap = new(() => 10, Owner, this);
             Pad = new(() => 15, Owner, this);
 
-            ScrollSpring = new Spring(new Vector2(0, 0), 2f, 1f / 0.85f, 0.1f);
+            ScrollSpring = new Spring(2f, 1f / 0.85f);
 
             if (startAlign == null)
             {

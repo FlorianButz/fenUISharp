@@ -114,7 +114,7 @@ namespace FenUISharp.WinFeatures
                             {
                                 UpdateInfo().Wait();
                             }
-                            catch (Exception e) { continue; }
+                            catch (Exception e) { FLogger.Error("Failed to poll media info: " + e.Message); }
                         }
                         Thread.Sleep(500);
                     }

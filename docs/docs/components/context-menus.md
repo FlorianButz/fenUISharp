@@ -62,7 +62,7 @@ Modeled after macOS:
 - Opens below right of the cursor, flips left / up near screen edges. Submenus align their first item with the parent item and keep opening in the same direction.
 - Hover highlights, submenus open after a short delay (`SubmenuOpenDelay`) or instantly on click.
 - Menu aim: moving diagonally towards an open submenu doesn't close it when crossing other items.
-- Press, drag and release selects. The selected item blinks before the menu closes (`BlinkOnSelect`).
+- Press, drag and release selects. The selected item blinks before the menu closes (`BlinkOnSelect`), which then fades out (`FadeOutDuration`, 0 to close instantly). `OnClick` doesn't wait for the fade.
 - Keyboard: arrows, Home / End, Right / Left for submenus, Enter / Space, Escape, type-ahead.
 - Menus taller than the screen scroll (mouse wheel or hovering the scroll arrows).
 - Clicking outside, switching apps or opening another menu dismisses it.

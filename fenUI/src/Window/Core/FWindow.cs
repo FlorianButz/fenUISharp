@@ -60,6 +60,12 @@ namespace FenUISharp
         public bool DebugDisplayBounds { get; set; }
         public bool DebugDisplayObjectIDs { get; set; }
 
+        /// <summary>
+        /// Is called on the window thread if something throws while the window updates or draws. Return true if the cause was dealt with,
+        /// the window continues with the next frame then. Otherwise the exception is not handled at all, which ends the process
+        /// </summary>
+        public Func<Exception, bool>? ExceptionHandler { get; set; }
+
         public MultiAccess<Cursor> ActiveCursor = new MultiAccess<Cursor>(Cursor.ARROW);
 
         internal bool _disposingOrDisposed = false;

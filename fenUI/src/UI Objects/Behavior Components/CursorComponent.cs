@@ -18,6 +18,7 @@ namespace FenUISharp.Behavior
         public override void ComponentDestroy()
         {
             base.ComponentDestroy();
+            if (FContext.IsValidContext()) MouseExit();
 
             if (Owner == null) return;
             Owner.InteractiveSurface.OnMouseEnter -= MouseEnter;

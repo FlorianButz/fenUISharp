@@ -115,6 +115,8 @@ namespace FenUISharp.Objects.Text.Layout
 
                         if (oldLayoutPositions == null) continue;
 
+                        oldLayout[i].IsMoving = true;
+                        oldLayout[i].RestPosition = oldLayoutPositions[i];
                         oldLayout[i].Position = new(
                             oldLayoutPositions[i].X,
                             oldLayoutPositions[i].Y - (easedTime) * GlyphOffset
@@ -129,6 +131,8 @@ namespace FenUISharp.Objects.Text.Layout
                         var easedTime = easingOut(1 - charProgress);
                         var easedTimeNonInversed = easingIn(charProgress);
 
+                        newLayout[i].IsMoving = true;
+                        newLayout[i].RestPosition = newLayout[i].Position;
                         newLayout[i].Position = new(
                             newLayout[i].Position.X,
                             newLayout[i].Position.Y - (easedTime) * -GlyphOffset

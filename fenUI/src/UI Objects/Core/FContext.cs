@@ -25,7 +25,7 @@ namespace FenUISharp
 
         public static FWindow GetCurrentWindow()
         {
-            if (CurrentWindow.TryGetTarget(out var window))
+            if (CurrentWindow != null && CurrentWindow.TryGetTarget(out var window))
             {
                 return window;
             }

@@ -266,7 +266,7 @@ namespace FenUISharp.Objects.Text.Layout
                         BlurRadius = ((1f - particle.Life) * 2f) * BlurMultiplier
                     },
                     new SKSize(currentSize, currentSize)
-                );
+                ) { IsMoving = true };
 
                 result.Add(particleGlyph);
             }
@@ -308,7 +308,7 @@ namespace FenUISharp.Objects.Text.Layout
                         BlurRadius = ((1f - particle.Life) * 2f + 1.5f) * BlurMultiplier
                     },
                     new SKSize(currentSize, currentSize)
-                );
+                ) { IsMoving = true };
 
                 result.Add(particleGlyph);
             }

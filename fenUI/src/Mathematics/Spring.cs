@@ -1,83 +1,80 @@
 ﻿namespace FenUISharp.Mathematics
 {
+    /// <summary>
+    /// A damped spring that follows a target
+    /// </summary>
     public class Spring
     {
+        // Never slower than this, the spring would not move at all or divide by zero otherwise
+        private const float MinSpeed = 0.01f;
+        private const float MinSpringiness = 0.01f;
+
+        private const float MaxStep = 0.016f;
+        private const int MaxSteps = 7;
+
+        // Comes to an actual rest below these, so nothing has to be redrawn anymore
+        private const float RestDistance = 0.001f;
+        private const float RestVelocity = 0.01f;
+
         public Guid Guid { get; init; } = Guid.NewGuid();
 
-        private Vector2 xp;
-        private Vector2 y, yd;
-        private float k1, k2, k3;
+        private Vector2 _position;
+        private Vector2 _velocity;
+        private float _k1, _k2;
 
-        public Spring(Vector2 startValue, float speed = 2f, float springy = 0.4f, float r = 0.1f)
+        /// <param name="speed">Oscillations per second</param>
+        /// <param name="springy">Overshoots above 1, the larger the more</param>
+        public Spring(float speed = 2f, float springy = 0.4f) : this(new Vector2(0, 0), speed, springy) { }
+
+        public Spring(Vector2 startValue, float speed = 2f, float springy = 0.4f)
         {
-            springy = 1f / springy; // Translate to actual springieness
-
-            k1 = (float)(springy / (Math.PI * speed));
-            k2 = (float)(1 / ((2 * Math.PI * speed) * (2 * Math.PI * speed)));
-            k3 = (float)(r * springy / (2 * Math.PI * speed));
-
-            xp = startValue;
-            y = startValue;
-            yd = new Vector2(0, 0);
+            SetValues(speed, springy);
+            ResetVector(startValue);
         }
 
-        public Spring(float speed = 2f, float springy = 0.4f)
-        {
-            springy = 1f / springy;
-
-            var startValue = new Vector2(0, 0);
-            var r = 0.1f;
-
-            k1 = (float)(springy / (Math.PI * speed));
-            k2 = (float)(1 / ((2 * Math.PI * speed) * (2 * Math.PI * speed)));
-            k3 = (float)(r * springy / (2 * Math.PI * speed));
-
-            xp = startValue;
-            y = startValue;
-            yd = new Vector2(0, 0);
-        }
-
+        /// <summary>
+        /// Moves the spring to a value and stops it there
+        /// </summary>
         public void ResetVector(Vector2 resetValue)
         {
-            xp = resetValue;
-            yd = resetValue;
-            y = resetValue;
+            _position = resetValue;
+            _velocity = new(0, 0);
         }
 
         public void SetValues(float speed = 2f, float springy = 0.4f)
         {
-            springy = 1f / springy;
-            var r = 0.1f;
+            speed = MathF.Max(speed, MinSpeed);
+            springy = MathF.Max(springy, MinSpringiness);
 
-            k1 = (float)(springy / (Math.PI * speed));
-            k2 = (float)(1 / ((2 * Math.PI * speed) * (2 * Math.PI * speed)));
-            k3 = (float)(r * springy / (2 * Math.PI * speed));
+            float angular = 2 * MathF.PI * speed;
+            _k1 = 1f / (springy * MathF.PI * speed);
+            _k2 = 1f / (angular * angular);
         }
 
-        public Vector2 GetLastValue() => y;
+        public Vector2 GetLastValue() => _position;
 
-        public Vector2 Update(float deltaTime, Vector2 x)
+        public Vector2 Update(float deltaTime, Vector2 target)
         {
-            // Cap deltaTime to prevent instability at low framerates
-            deltaTime = MathF.Min(deltaTime, 0.1f); // Max 10 FPS equivalent
+            if (deltaTime <= 0) return _position;
 
-            const float fixedDelta = 0.016f; // Stable timestep
-            const int maxSteps = 5; // Avoid locking up on huge spikes
+            // Long frames continue where they left off instead of jumping ahead
+            deltaTime = MathF.Min(deltaTime, MaxStep * MaxSteps);
+            int steps = (int)MathF.Ceiling(deltaTime / MaxStep);
+            float step = deltaTime / steps;
 
-            int steps = (int)MathF.Min(MathF.Ceiling(deltaTime / fixedDelta), maxSteps);
-            float stepSize = deltaTime / steps;
+            // Keeps fast springs stable
+            float k2 = MathF.Max(_k2, MathF.Max(step * step / 2 + step * _k1 / 2, step * _k1));
 
             for (int i = 0; i < steps; i++)
             {
-                float k2_stable = MathF.Max(k2, MathF.Max(stepSize * stepSize / 2 + stepSize * k1 / 2, stepSize * k1));
-                y += yd * stepSize;
-                yd += stepSize * (x + new Vector2(k3, k3) - y - (k1 * yd)) / k2_stable;
+                _position += _velocity * step;
+                _velocity += (target - _position - _velocity * _k1) * (step / k2);
             }
 
-            y.x = RMath.LimitDecimalPoints(y.x, 1);
-            y.y = RMath.LimitDecimalPoints(y.y, 1);
-
-            return y;
+            if (IsClose(_position - target, RestDistance) && IsClose(_velocity, RestVelocity)) ResetVector(target);
+            return _position;
         }
+
+        private static bool IsClose(Vector2 value, float limit) => MathF.Abs(value.x) < limit && MathF.Abs(value.y) < limit;
     }
 }

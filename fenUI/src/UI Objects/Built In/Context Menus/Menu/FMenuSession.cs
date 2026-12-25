@@ -108,11 +108,11 @@ namespace FenUISharp.Objects.Menus
             if (KeyboardDepth >= depth) KeyboardDepth = Math.Max(0, depth - 1);
         }
 
-        private void CloseLevelsFromLocked(int depth)
+        private void CloseLevelsFromLocked(int depth, bool fadeOut = false)
         {
             for (int i = _levels.Count - 1; i >= Math.Max(0, depth); i--)
             {
-                _levels[i].Close();
+                _levels[i].Close(fadeOut);
                 _levels.RemoveAt(i);
             }
         }
@@ -187,7 +187,7 @@ namespace FenUISharp.Objects.Menus
             {
                 if (IsFinished) return;
                 IsFinished = true;
-                CloseLevelsFromLocked(0);
+                CloseLevelsFromLocked(0, fadeOut: item != null && Style.FadeOutDuration > 0);
             }
 
             // Give the focus back to the window that opened the menu
@@ -433,7 +433,8 @@ namespace FenUISharp.Objects.Menus
             }
         }
 
-        public void Close()
+        /// <param name="fadeOut">Fade out before the window closes. It doesn't react to input anymore</param>
+        public void Close(bool fadeOut = false)
         {
             lock (_lock)
             {
@@ -442,12 +443,10 @@ namespace FenUISharp.Objects.Menus
                 _pending.Clear();
 
                 var w = _window;
-                if (w != null)
-                {
-                    // Hide right away so closing feels instant, the window thread cleans up on its own
-                    FMenuNative.ShowWindowAsync(w.hWnd, FMenuNative.SW_HIDE);
-                    FMenuNative.PostMessage(w.hWnd, FMenuNative.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-                }
+                if (w == null) return;
+
+                if (fadeOut) w.LogicDispatcher.Invoke(w.BeginFadeOut);
+                else w.CloseNow();
             }
         }
     }

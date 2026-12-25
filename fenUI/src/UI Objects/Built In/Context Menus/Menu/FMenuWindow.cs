@@ -25,6 +25,9 @@ namespace FenUISharp.Objects.Menus
         private bool _shown;
         private int _renderedFrames;
 
+        private bool _fadingOut;
+        private float _fadeTime;
+
         public static FMenuWindow Create(FMenuLevel level)
         {
             // CreateWindow is called from the base constructor, before any field of this class is assigned
@@ -179,8 +182,47 @@ namespace FenUISharp.Objects.Menus
             using (var innerShape = new SKRoundRect(inner, MathF.Max(0, radius - px * 0.5f))) canvas.DrawRoundRect(innerShape, border);
         }
 
+        /// <summary>
+        /// Hides the window right away so closing feels instant, the window thread cleans up on its own. Can be called from any thread
+        /// </summary>
+        public void CloseNow()
+        {
+            FMenuNative.ShowWindowAsync(hWnd, FMenuNative.SW_HIDE);
+            FMenuNative.PostMessage(hWnd, FMenuNative.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        /// <summary>
+        /// Fades the window out and closes it afterwards. Has to be called on the thread of the window
+        /// </summary>
+        public void BeginFadeOut()
+        {
+            if (_shown) _fadingOut = true;
+            else CloseNow();
+        }
+
+        protected override void Update()
+        {
+            base.Update();
+            if (!_fadingOut) return;
+
+            _fadeTime += Time.DeltaTime;
+            float t = _fadeTime / Session.Style.FadeOutDuration;
+            if (t >= 1)
+            {
+                _fadingOut = false;
+                Properties.Opacity = 0;
+                CloseNow();
+                return;
+            }
+
+            Properties.Opacity = 1 - BezierEasing.EaseInOut(t);
+        }
+
         public override bool IsAreaClickable(Vector2 mousePosition)
         {
+            // Don't block what's below while fading out
+            if (_fadingOut) return false;
+
             // The shadow margin is click-through
             var p = mousePosition;
             int inset = Level.PanelInset;

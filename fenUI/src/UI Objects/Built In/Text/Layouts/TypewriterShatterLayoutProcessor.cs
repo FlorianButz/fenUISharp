@@ -141,7 +141,7 @@ namespace FenUISharp.Objects.Text.Layout
                         fragment.Anchor,
                         new TextStyle(fragment.Style),
                         fragment.Size
-                    );
+                    ) { IsMoving = true };
 
                     // Apply rotation (would need to be handled in rendering)
                     // This is a conceptual rotation value that the renderer would use
@@ -201,6 +201,8 @@ namespace FenUISharp.Objects.Text.Layout
                             newGlyph.Style.Opacity = Easing.EaseOutCubic(charProgress);
                             
                             // Slight vertical offset during appearance
+                            newGlyph.IsMoving = true;
+                            newGlyph.RestPosition = glyph.Position;
                             newGlyph.Position = new SKPoint(
                                 glyph.Position.X,
                                 glyph.Position.Y - (1 - charProgress) * 3f

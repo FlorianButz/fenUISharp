@@ -91,6 +91,25 @@ overlay.Show();
 | `UseSystemDarkMode` | Follow system dark mode |
 | `MicaBackdropType` | Mica backdrop (Normal, TransientWindow) |
 | `IsVisible` | Window visibility |
+| `Opacity` | Opacity of the whole window (0 to 1), including its blurred desktop backdrop. Doesn't affect the system border and Mica |
+| `TransformScale` | Scales the finished window around its center, for animations. The window keeps its size, so everything above 1 is cut off at its edges, and input isn't scaled |
+
+### Fading and scaling a window
+
+`Opacity` and `TransformScale` are applied by the DWM, so animating them doesn't render the window again. Have to be set on the thread of the window:
+
+```csharp
+// Inside of a view of the window, panel is any of its objects
+var window = FContext.GetCurrentWindow();
+var fade = new AnimatorComponent(panel, BezierEasing.EaseInOut) { Duration = 0.2f };
+fade.OnValueUpdate += t =>
+{
+    window.Properties.Opacity = 1 - t;
+    window.Properties.TransformScale = Vector2.One * (1 - 0.1f * t);
+};
+fade.OnComplete += () => window.Properties.IsWindowVisible = false; // Set both back to 1 before showing it again
+fade.Start();
+```
 
 ## Window Callbacks
 

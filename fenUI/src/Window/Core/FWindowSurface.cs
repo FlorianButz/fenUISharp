@@ -32,6 +32,11 @@ namespace FenUISharp
                 _desktopLayerFailed = true;
                 Logging.FLogger.Warn($"Desktop backdrop unavailable, using a solid color instead: {error}");
             }
+            else
+            {
+                _desktopLayer.SetOpacity(Window.Properties.Opacity);
+                _desktopLayer.SetTransformScale(Window.Properties.TransformScale, GetTransformCenter());
+            }
             return _desktopLayer;
         }
 
@@ -58,6 +63,33 @@ namespace FenUISharp
             RootViewPane.Transform.Anchor.SetStaticState(Vector2.Zero);
 
             RootViewPane.DisableWhenOutOfParentBounds = false;
+
+            // Might have been set before the render resources existed
+            if (Window.Properties.Opacity < 1) ApplyOpacity(Window.Properties.Opacity);
+            if (Window.Properties.TransformScale != Vector2.One) ApplyTransformScale(Window.Properties.TransformScale);
+
+            // Keep it centered
+            Window.Callbacks.OnWindowResize += _ =>
+            {
+                if (Window.Properties.TransformScale != Vector2.One) ApplyTransformScale(Window.Properties.TransformScale);
+            };
+        }
+
+        internal void ApplyTransformScale(Vector2 scale)
+        {
+            var center = GetTransformCenter();
+            Window.RenderResources?.SetTransformScale(scale, center);
+            _desktopLayer?.SetTransformScale(scale, center);
+        }
+
+        // In physical pixels
+        private Vector2 GetTransformCenter()
+            => Window.Shape.ClientSize * (Window.WindowScale * Window.Shape.WindowDPIScale) / 2;
+
+        internal void ApplyOpacity(float opacity)
+        {
+            Window.RenderResources?.SetOpacity(opacity);
+            _desktopLayer?.SetOpacity(opacity);
         }
 
         public void Dispose()

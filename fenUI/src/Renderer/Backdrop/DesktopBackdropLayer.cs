@@ -23,6 +23,9 @@ namespace FenUISharp.Backdrop
         private DesktopWindowTarget? _target;
         private ContainerVisual? _root;
 
+        private readonly List<Region> _regions = new();
+        private float _opacity = 1;
+
         // One factory for each combination of color settings, the blur radius is a property of the brushes
         private readonly Dictionary<(float saturation, float brightness), CompositionEffectFactory> _factories = new();
 
@@ -107,7 +110,28 @@ namespace FenUISharp.Backdrop
         public Region? CreateRegion()
         {
             if (_compositor == null || _root == null) return null;
-            return new Region(this, _compositor, _root);
+            var region = new Region(this, _compositor, _root);
+            _regions.Add(region);
+            return region;
+        }
+
+        /// <summary>
+        /// Opacity of the whole layer, multiplied with the one of each region
+        /// </summary>
+        public void SetOpacity(float opacity)
+        {
+            _opacity = opacity;
+            foreach (var region in _regions) region.UpdateOpacity();
+        }
+
+        /// <summary>
+        /// Scales the whole layer around a point in physical window pixels
+        /// </summary>
+        public void SetTransformScale(Mathematics.Vector2 scale, Mathematics.Vector2 center)
+        {
+            if (_root == null) return;
+            _root.CenterPoint = new Vector3(center.x, center.y, 0);
+            _root.Scale = new Vector3(scale.x, scale.y, 1);
         }
 
         private CompositionEffectBrush CreateBrush(float blurRadius, float saturation, float brightness)
@@ -190,6 +214,7 @@ namespace FenUISharp.Backdrop
             private float _saturation, _brightness, _blurRadius;
             private SKPoint[]? _shapePoints;
             private SKRect? _clip;
+            private float _opacity = 1;
             private bool _isDisposed;
 
             internal Region(DesktopBackdropLayer layer, WinCompositor compositor, ContainerVisual root)
@@ -203,6 +228,7 @@ namespace FenUISharp.Backdrop
                 _visual = compositor.CreateSpriteVisual();
                 _clipVisual.Children.InsertAtTop(_visual);
                 _root.Children.InsertAtTop(_clipVisual);
+                UpdateOpacity();
             }
 
             public void SetEffect(float blurRadius, float saturation, float brightness)
@@ -273,7 +299,13 @@ namespace FenUISharp.Backdrop
 
             public void SetOpacity(float opacity)
             {
-                opacity = Math.Clamp(opacity, 0f, 1f);
+                _opacity = Math.Clamp(opacity, 0f, 1f);
+                UpdateOpacity();
+            }
+
+            internal void UpdateOpacity()
+            {
+                float opacity = _opacity * _layer._opacity;
                 if (_visual.Opacity != opacity) _visual.Opacity = opacity;
                 if (_visual.IsVisible != opacity > 0) _visual.IsVisible = opacity > 0; // The DWM skips hidden visuals completely
             }
@@ -282,6 +314,7 @@ namespace FenUISharp.Backdrop
             {
                 if (_isDisposed) return;
                 _isDisposed = true;
+                _layer._regions.Remove(this);
                 try
                 {
                     _root.Children.Remove(_clipVisual);

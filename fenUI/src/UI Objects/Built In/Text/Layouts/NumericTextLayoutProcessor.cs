@@ -428,7 +428,9 @@ namespace FenUISharp.Objects.Text.Layout
                 style,
                 source.Size)
             {
-                Rotation = source.Rotation + pose.Rotation
+                Rotation = source.Rotation + pose.Rotation,
+                IsMoving = true,
+                RestPosition = source.Position
             };
         }
 

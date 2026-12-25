@@ -196,15 +196,26 @@ namespace FenUISharp.Objects
 
         private void Global_FuncOnMouseMove(Vector2 vector)
         {
-            if (owner == null || !owner.GlobalEnabled || !owner.GlobalVisible)
-                return;
-
             var capturedOwner = owner;
-
             if (capturedOwner == null) return;
-            if (!capturedOwner.GlobalEnabled || !capturedOwner.GlobalVisible) return;
+
+            if (!capturedOwner.GlobalEnabled || !capturedOwner.GlobalVisible)
+            {
+                // It was disabled or hidden below the cursor
+                if (IsMouseHovering) Dispatcher.InvokeWithID(StopHovering, _moveEventID);
+                return;
+            }
 
             Dispatcher.InvokeWithID(FuncOnMouseMove, _moveEventID);
+        }
+
+        private void StopHovering()
+        {
+            if (!IsMouseHovering) return;
+
+            if (_topmostSurface == this) _topmostSurface = null;
+            IsMouseHovering = false;
+            OnMouseExit?.Invoke();
         }
 
         private void FuncOnMouseScroll()
@@ -241,12 +252,7 @@ namespace FenUISharp.Objects
 
             if (!TestIfTopMost_MouseInteraction() || !TestForGlobalPoint(FContext.GetCurrentWindow().ClientMousePosition))
             {
-                if (IsMouseHovering)
-                {
-                    if (_topmostSurface == this) _topmostSurface = null;
-                    IsMouseHovering = false;
-                    OnMouseExit?.Invoke();
-                }
+                StopHovering();
                 return;
             }
 

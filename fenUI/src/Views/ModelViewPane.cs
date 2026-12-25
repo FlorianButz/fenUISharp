@@ -74,7 +74,7 @@ namespace FenUISharp.Objects
                 _viewTransitionComponent.Duration = AnimateViewModelSwap ? AnimInDuration : 0f;
                 _viewTransitionComponent.Inverse = false;
                 _viewTransitionComponent.OnComplete = onComplete;
-                _viewTransitionComponent.Restart();
+                _viewTransitionComponent.Start(); // Continues where it is if another transition is still running
             }
         }
 

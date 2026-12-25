@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using FenUISharp.Logging;
+using FenUISharp.Mathematics;
 using FenUISharp.Native;
 using SkiaSharp;
 
@@ -17,6 +18,43 @@ namespace FenUISharp
         public bool HasSystemMenu { set => SetWindowStyle((int)WindowStyles.WS_SYSMENU, value); }
         public bool AllowMaximize { set => SetWindowStyle((int)WindowStyles.WS_MAXIMIZEBOX, value); }
         public bool AllowMinimize { set => SetWindowStyle((int)WindowStyles.WS_MINIMIZEBOX, value); }
+
+        /// <summary>
+        /// Opacity of the whole window from 0 to 1, including the blurred desktop of a <see cref="Objects.FBackdropPanel"/>.
+        /// Cheap to animate, the window doesn't render again. Doesn't affect the system border and Mica, and the window still
+        /// receives input at 0. Has to be set on the thread of the window
+        /// </summary>
+        public float Opacity
+        {
+            get => _opacity;
+            set
+            {
+                value = Math.Clamp(value, 0f, 1f);
+                if (_opacity == value) return;
+                _opacity = value;
+                Window.Surface.ApplyOpacity(value);
+            }
+        }
+        private float _opacity = 1;
+
+        /// <summary>
+        /// Scales the finished window around its center, including the blurred desktop of a <see cref="Objects.FBackdropPanel"/>.
+        /// Meant for animations: it's as cheap as <see cref="Opacity"/>, but only the picture is scaled. The window keeps its size, so
+        /// everything above 1 is cut off at its edges, and input isn't scaled. Use <see cref="FWindow.WindowScale"/> to change the
+        /// size of the UI. Doesn't affect the system border and Mica. Has to be set on the thread of the window
+        /// </summary>
+        public Vector2 TransformScale
+        {
+            get => _transformScale;
+            set
+            {
+                value = new(MathF.Max(0, value.x), MathF.Max(0, value.y));
+                if (_transformScale == value) return;
+                _transformScale = value;
+                Window.Surface.ApplyTransformScale(value);
+            }
+        }
+        private Vector2 _transformScale = Vector2.One;
 
         public bool UseMica { set => UpdateMica(value, MicaBackdropType); get => _useMica; }
         private bool _useMica = false;

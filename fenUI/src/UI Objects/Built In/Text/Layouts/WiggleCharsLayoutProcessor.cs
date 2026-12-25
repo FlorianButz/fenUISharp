@@ -39,6 +39,7 @@ namespace FenUISharp.Objects.Text.Layout
                 offsetLayout[i].Position = new SkiaSharp.SKPoint(
                     offsetLayout[i].Position.X + (float)Math.Sin(time + (float)i * PeriodMultiplier.x) * Strength.x,
                     offsetLayout[i].Position.Y + (float)Math.Sin(time + (float)i * PeriodMultiplier.y) * Strength.y);
+                offsetLayout[i].IsMoving = true;
                 needsFullRebuild = true;
             }
 
