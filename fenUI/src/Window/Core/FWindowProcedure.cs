@@ -78,6 +78,7 @@ namespace FenUISharp
 
                 // Event for when the DPI level changed
                 case (int)WindowMessages.WM_DPICHANGED:
+                    Window.Properties.UpdateIconSizes();
                     Window.Callbacks.DPIChanged?.Invoke();
                     return IntPtr.Zero;
 

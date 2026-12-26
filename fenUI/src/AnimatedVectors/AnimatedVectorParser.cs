@@ -165,6 +165,7 @@ namespace FenUISharp.AnimatedVectors
                     bool useObjAnchor = (animation.Attribute("use-object-anchor")?.Value ?? "") == "true";
                     bool useObjSizeTranslation = (animation.Attribute("use-object-size-translation")?.Value ?? "") == "true";
                     bool dontResetValues = (animation.Attribute("dont-reset")?.Value ?? "") == "true";
+                    bool startFromCurrent = (animation.Attribute("start-from-current")?.Value ?? "") == "true";
                     bool perKeyframeEase = (animation.Attribute("per-keyframe-ease")?.Value ?? "") == "true";
 
                     string easingRaw = (animation.Attribute("easing")?.Value ?? "");
@@ -279,11 +280,12 @@ namespace FenUISharp.AnimatedVectors
                     {
                         AffectedPathIDs = affectedPaths,
                         Duration = duration,
-                        Keyframes = keyframes,
+                        Keyframes = keyframes.OrderBy(x => x.time).ToList(),
                         UseObjectAnchor = useObjAnchor,
                         UseObjectSizeTranslation = useObjSizeTranslation,
                         DontResetValues = dontResetValues,
                         ExtendDuration = extendDuration,
+                        StartFromCurrent = startFromCurrent,
                         PerKeyframeEase = perKeyframeEase,
                         CreateEasing = createEasing ?? (() => (x) => x)
                     }));

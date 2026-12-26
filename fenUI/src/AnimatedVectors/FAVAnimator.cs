@@ -37,69 +37,18 @@ namespace FenUISharp.AnimatedVectors
 
                 // Make sure easing is isolated to single animation (affects e.g. springs)
                 Func<float, float> AnimationEasing = animation.CreateEasing();
+                AnimationTrack track = new(display, animatedVector, animation);
 
                 AnimatorComponent animComponent = new(display, (x) => x); // Easing is applied manually later
                 animComponent.Duration = animation.Duration + animation.ExtendDuration;
 
-                animComponent.OnValueUpdate += (x) =>
+                animComponent.OnValueUpdate += (_) =>
                 {
-                    // Get the animation time without the extended duration
-                    var animationTime = () =>
-                    {
-                        if (animComponent.Duration - animation.ExtendDuration <= 0f) return 1f;
-                        float t = Math.Clamp(animComponent.TimePassed / (animComponent.Duration - animation.ExtendDuration), 0f, 1f);
-                        return t;
-                    };
+                    // The animation time without the extended duration
+                    float time = animation.Duration <= 0f ? 1f : Math.Clamp(animComponent.TimePassed / animation.Duration, 0f, 1f);
 
-                    // Calculate neighbors and get t for inbetween
-                    x = animation.PerKeyframeEase ? animationTime() : AnimationEasing(animationTime());
-                    var interpolationNeighbors = FindInterpolationNeighbors(animation.Keyframes, x);
-                    float interpolationTime = RMath.Remap(x, interpolationNeighbors.from?.time ?? 0, interpolationNeighbors.to?.time ?? 0, 0, 1);
-
-                    // Calculate time value for interpolation
-                    var fromAttrs = interpolationNeighbors.from?.attributes;
-                    var toAttrs = interpolationNeighbors.to?.attributes;
-                    float t = animation.PerKeyframeEase ? AnimationEasing(interpolationTime) : interpolationTime;
-
-                    // Interpolate all values
-                    float anchorX = InterpolateAttribute(fromAttrs, toAttrs, "anchor-x", t);
-                    float anchorY = InterpolateAttribute(fromAttrs, toAttrs, "anchor-y", t);
-                    float scaleX = InterpolateAttribute(fromAttrs, toAttrs, "scale-x", t);
-                    float scaleY = InterpolateAttribute(fromAttrs, toAttrs, "scale-y", t);
-                    float translateX = InterpolateAttribute(fromAttrs, toAttrs, "translate-x", t);
-                    float translateY = InterpolateAttribute(fromAttrs, toAttrs, "translate-y", t);
-                    float rotation = InterpolateAttribute(fromAttrs, toAttrs, "rotate", t);
-                    float opacity = RMath.Clamp(InterpolateAttribute(fromAttrs, toAttrs, "opacity", t), 0, 1);
-                    float blurRadius = MathF.Abs(InterpolateAttribute(fromAttrs, toAttrs, "blur-radius", t));
-                    float strokeTrace = RMath.Clamp(InterpolateAttribute(fromAttrs, toAttrs, "stroke-trace", t), 0, 1);
-
-                    // Apply to all affected paths
-                    for (int i = 0; i < animatedVector.Paths.Count; i++)
-                    {
-                        if (!animation.AffectedPathIDs.Contains(i)) continue;
-                        var path = animatedVector.Paths[i];
-
-                        // Get override reference
-                        display.GetOrCreatePathOverride(i, out AVPathAnimationOverride pathOverride);
-
-                        // Apply overrides
-                        if (anchorX != DefaultAttributeValues["anchor-x"]) pathOverride.Anchor.x = anchorX;
-                        if (anchorY != DefaultAttributeValues["anchor-y"]) pathOverride.Anchor.y = anchorY;
-                        if (scaleX != DefaultAttributeValues["scale-x"]) pathOverride.Scale.x = scaleX;
-                        if (scaleY != DefaultAttributeValues["scale-y"]) pathOverride.Scale.y = scaleY;
-                        if (translateX != DefaultAttributeValues["translate-x"]) pathOverride.Translation.x = translateX;
-                        if (translateY != DefaultAttributeValues["translate-y"]) pathOverride.Translation.y = translateY;
-                        if (rotation != DefaultAttributeValues["rotate"]) pathOverride.Rotation = rotation;
-                        if (opacity != DefaultAttributeValues["opacity"]) pathOverride.Opacity = opacity;
-                        if (blurRadius != DefaultAttributeValues["blur-radius"]) pathOverride.BlurRadius = blurRadius;
-                        if (strokeTrace != DefaultAttributeValues["stroke-trace"]) pathOverride.StrokeTrace = strokeTrace;
-
-                        if (animation.UseObjectAnchor) pathOverride.UseObjectAnchor = animation.UseObjectAnchor;
-                        if (animation.UseObjectSizeTranslation) pathOverride.UseObjectSizeTranslation = animation.UseObjectSizeTranslation;
-                    }
-
-                    // Invalidate
-                    display.Invalidate(Objects.UIObject.Invalidation.SurfaceDirty);
+                    if (animation.PerKeyframeEase) track.Apply(time, AnimationEasing);
+                    else track.Apply(AnimationEasing(time));
                 };
 
                 // Create reset values function
@@ -133,6 +82,9 @@ namespace FenUISharp.AnimatedVectors
 
                 animComponent.OnComplete += () =>
                 {
+                    // Springs only get close to the end, but these values stay
+                    if (animation.DontResetValues) track.Apply(1f);
+
                     activeAnimators--;
                     if (activeAnimators <= 0)
                     {
@@ -151,17 +103,77 @@ namespace FenUISharp.AnimatedVectors
             }
         }
 
-        private float GetDefault(string id) => DefaultAttributeValues.TryGetValue(id, out var value) ? value : 0f;
+        /// <summary>
+        /// Applies the values an animation ends with, without playing it
+        /// </summary>
+        public static void ApplyEnd(FAVDisplay display, AnimatedVector animatedVector, string id)
+        {
+            foreach (var (animationID, animation) in animatedVector.Animations)
+                if (animationID == id) new AnimationTrack(display, animatedVector, animation).Apply(1f);
+        }
 
-        private float InterpolateAttribute(List<(string id, object value)>? fromAttrs, List<(string id, object value)>? toAttrs, string id, float t)
-            => RMath.Lerp(
-                fromAttrs?.LastOrDefault(a => a.id == id).value as float? ?? GetDefault(id),
-                toAttrs?.LastOrDefault(a => a.id == id).value as float? ?? GetDefault(id),
-                t
-            );
+        private static float GetDefault(string id) => DefaultAttributeValues.TryGetValue(id, out var value) ? value : 0f;
 
+        private static float? GetValue(AVKeyframe? keyframe, string id)
+            => keyframe?.attributes?.LastOrDefault(a => a.id == id).value as float?;
 
-        private (AVKeyframe? from, AVKeyframe? to) FindInterpolationNeighbors(List<AVKeyframe> keyframes, float currentTime)
+        /// <summary>
+        /// One animation and the paths it moves
+        /// </summary>
+        private class AnimationTrack
+        {
+            private readonly FAVDisplay _display;
+            private readonly AVAnimation _animation;
+            private readonly string[] _attributes;
+            private readonly List<(AVPathAnimationOverride path, float[] startValues)> _paths = new();
+
+            public AnimationTrack(FAVDisplay display, AnimatedVector animatedVector, AVAnimation animation)
+            {
+                _display = display;
+                _animation = animation;
+
+                // Everything else is left to other animations
+                _attributes = animation.Keyframes.Where(x => x.attributes != null).SelectMany(x => x.attributes).Select(x => x.id).Distinct().ToArray();
+
+                foreach (int id in animation.AffectedPathIDs.Distinct())
+                {
+                    if (id < 0 || id >= animatedVector.Paths.Count) continue;
+                    display.GetOrCreatePathOverride(id, out AVPathAnimationOverride path);
+                    _paths.Add((path, _attributes.Select(path.Get).ToArray()));
+                }
+            }
+
+            /// <param name="time">Can exceed 1, the values overshoot then</param>
+            /// <param name="keyframeEasing">Is applied between the keyframes, instead of to the whole animation</param>
+            public void Apply(float time, Func<float, float>? keyframeEasing = null)
+            {
+                var (from, to) = FindInterpolationNeighbors(_animation.Keyframes, time);
+                float t = RMath.Remap(time, from?.time ?? 0, to?.time ?? 0, 0, 1);
+                if (keyframeEasing != null) t = keyframeEasing(t);
+
+                bool startsFromCurrent = _animation.StartFromCurrent && (from == null || from.time <= 0);
+
+                for (int i = 0; i < _attributes.Length; i++)
+                {
+                    string attribute = _attributes[i];
+                    float fromValue = GetValue(from, attribute) ?? GetDefault(attribute);
+                    float toValue = GetValue(to, attribute) ?? GetDefault(attribute);
+
+                    foreach (var (path, startValues) in _paths)
+                        path.Set(attribute, RMath.Lerp(startsFromCurrent ? startValues[i] : fromValue, toValue, t));
+                }
+
+                foreach (var (path, _) in _paths)
+                {
+                    if (_animation.UseObjectAnchor) path.UseObjectAnchor = true;
+                    if (_animation.UseObjectSizeTranslation) path.UseObjectSizeTranslation = true;
+                }
+
+                _display.Invalidate(Objects.UIObject.Invalidation.SurfaceDirty);
+            }
+        }
+
+        private static (AVKeyframe? from, AVKeyframe? to) FindInterpolationNeighbors(List<AVKeyframe> keyframes, float currentTime)
         {
             float fromBiggestTime = float.NegativeInfinity;
             float toLowestTime = float.PositiveInfinity;

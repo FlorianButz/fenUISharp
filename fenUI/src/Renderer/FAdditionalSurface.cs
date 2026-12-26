@@ -15,6 +15,11 @@ namespace FenUISharp
 
         internal bool _disposed;
 
+        /// <summary>
+        /// Keeps the whole GRContext alive, so it's released together with the surface
+        /// </summary>
+        internal SKImage? Snapshot { get; set; }
+
         internal WindowRenderResources? Owner { get; init; }
 
         public FAdditionalSurface(
@@ -92,6 +97,9 @@ namespace FenUISharp
         private void ReleaseTextures()
         {
             if (SkiaSurface == null && Texture == null) return;
+
+            Snapshot?.Dispose();
+            Snapshot = null;
 
             SkiaSurface?.Dispose();
             SkiaSurface = null!;

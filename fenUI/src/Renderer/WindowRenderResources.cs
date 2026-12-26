@@ -19,9 +19,19 @@ namespace FenUISharp
         public IDXGISwapChain3? SwapChain { get; private set; }
         public IDXGISwapChain? TempSwap { get; private set; }
 
+        // The device all of the resources below were created with. Null if it was lost and there is no new one yet
+        private DirectCompositionContext? _dxcc;
+        private int _failedRecoveries;
+        private long _nextRecovery;
+        private long _nextDeviceCheck;
+
+        private bool HasDevice => _dxcc != null && _dxcc.IsDeviceValid();
+
         private IDCompositionDevice _dcompDevice = null!;
         private IDCompositionEffectGroup? _opacityEffect;
         private IDCompositionScaleTransform? _scaleTransform;
+        private float? _opacity;
+        private (Vector2 scale, Vector2 center)? _transform;
         private ID3D12CommandQueue? _commandQueue;
         private ID3D12CommandAllocator? _commandAllocator;
         private ID3D12GraphicsCommandList? _commandList;
@@ -46,7 +56,6 @@ namespace FenUISharp
         private int _width;
         private int _height;
         private bool _resourcesNeedRecreation = true;
-        private bool _deviceLost;
         private readonly object _resourceLock = new();
 
         private int _resizeOverflowPadding = 350;
@@ -82,7 +91,6 @@ namespace FenUISharp
             DrawAction = drawAction;
             Interlocked.Increment(ref FResourceCounter.winResourcesCount);
 
-            var dxcc = DirectCompositionContext.Instance;
             // ClientSize is in logical (DPI scaled) units, the swap chain needs physical pixels like every later resize
             var clientSize = window.Shape.ClientSize;
             float pixelScale = window.WindowScale * window.Shape.WindowDPIScale;
@@ -91,14 +99,17 @@ namespace FenUISharp
 
             FLogger.Log<WindowRenderResources>($"Creating WindowRenderResources for window {window.hWnd}...");
 
-            CreateCommandQueue();
-            _backendContext = CreateBackendContext();
-            grContext = SkiaDirectCompositionContext.CreateGrContext(_backendContext);
-
-            UpdateCacheLimit();
-            CreateSwapChainAndDComp();
-            CreateCommandObjects();
-            InitFence();
+            _dxcc = DirectCompositionContext.TryAcquire();
+            if (_dxcc != null)
+            {
+                try { CreateDeviceResources(); }
+                catch (Exception ex) when (!HasDevice)
+                {
+                    // The window catches up on it once there is a new device
+                    FLogger.Error($"The graphics device was lost while creating a window: {ex.Message}");
+                    ReleaseDevice();
+                }
+            }
 
             Window.Callbacks.OnWindowResize += OnWindowResize;
             Window.Callbacks.OnWindowEndResize += OnWindowEndResize;
@@ -107,16 +118,97 @@ namespace FenUISharp
             FLogger.Log<WindowRenderResources>("Done creating WindowRenderResources!");
         }
 
+        private void CreateDeviceResources()
+        {
+            CreateCommandQueue();
+            _backendContext = CreateBackendContext();
+            grContext = SkiaDirectCompositionContext.CreateGrContext(_backendContext);
+
+            _currentCacheLimit = 0;
+            UpdateCacheLimit();
+            CreateSwapChainAndDComp();
+            CreateCommandObjects();
+            InitFence();
+
+            _resourcesNeedRecreation = true;
+        }
+
+        /// <summary>
+        /// The device is lost if the graphics driver crashes, gets reset or updated. Everything created with it is useless then,
+        /// so all of it is replaced as soon as a new device is available
+        /// </summary>
+        /// <returns>False if there is no usable device at the moment</returns>
+        private bool EnsureDevice()
+        {
+            if (HasDevice) return true;
+
+            if (_dxcc != null)
+            {
+                FLogger.Error($"The graphics device of window {Window.hWnd} was lost: {_dxcc.Device?.DeviceRemovedReason}");
+                ReleaseDevice();
+            }
+            if (Environment.TickCount64 < _nextRecovery) return false;
+
+            try
+            {
+                _dxcc = DirectCompositionContext.TryAcquire();
+                if (_dxcc == null) return DelayRecovery();
+
+                CreateDeviceResources();
+                if (_opacity is float opacity) SetOpacity(opacity);
+                if (_transform is var (scale, center)) SetTransformScale(scale, center);
+            }
+            catch (Exception ex)
+            {
+                FLogger.Error($"Failed to restore the graphics resources of window {Window.hWnd}: {ex.Message}");
+                ReleaseDevice();
+                return DelayRecovery();
+            }
+
+            _failedRecoveries = 0;
+            _nextRecovery = Environment.TickCount64 + 500; // Don't restart all the time if it keeps getting lost
+            FLogger.Log<WindowRenderResources>($"Restored the graphics resources of window {Window.hWnd}");
+            Window.FullRedraw();
+            return true;
+        }
+
+        private void ReleaseDevice()
+        {
+            ReleaseDeviceResources();
+            _dxcc?.Release();
+            _dxcc = null;
+        }
+
+        private bool DelayRecovery()
+        {
+            _nextRecovery = Environment.TickCount64 + Math.Min(2000, 100 << Math.Min(_failedRecoveries++, 5));
+            return false;
+        }
+
+        /// <summary>
+        /// A window that doesn't change isn't drawn either, so it wouldn't notice that its content is gone
+        /// </summary>
+        internal void CheckDevice()
+        {
+            if (_isDisposed || Environment.TickCount64 < _nextDeviceCheck || !Monitor.TryEnter(_resourceLock, 0)) return;
+            try
+            {
+                _nextDeviceCheck = Environment.TickCount64 + 100;
+                EnsureDevice();
+            }
+            finally { Monitor.Exit(_resourceLock); }
+        }
+
         private void CreateCommandQueue()
         {
-            var dxcc = DirectCompositionContext.Instance;
+            var dxcc = _dxcc ?? throw new InvalidOperationException("The graphics device was lost.");
             var commandQueueDesc = new CommandQueueDescription(CommandListType.Direct);
             _commandQueue = dxcc.Device.CreateCommandQueue(commandQueueDesc);
         }
 
         private GRD3DBackendContext CreateBackendContext()
         {
-            var dxcc = DirectCompositionContext.Instance;
+            var dxcc = _dxcc ?? throw new InvalidOperationException("The graphics device was lost.");
             var adapter = dxcc.Adapter ?? throw new InvalidOperationException("Adapter is null");
 
             return new GRD3DBackendContext()
@@ -131,7 +223,7 @@ namespace FenUISharp
 
         private void CreateSwapChainAndDComp()
         {
-            var dxcc = DirectCompositionContext.Instance;
+            var dxcc = _dxcc ?? throw new InvalidOperationException("The graphics device was lost.");
             var hWnd = Window.hWnd;
 
             FLogger.Log<WindowRenderResources>("Creating per-window DirectComposition device...");
@@ -177,7 +269,8 @@ namespace FenUISharp
         /// </summary>
         internal void SetOpacity(float opacity)
         {
-            if (_isDisposed || RootVisual == null) return;
+            _opacity = opacity;
+            if (_isDisposed || RootVisual == null || !HasDevice) return;
 
             if (_opacityEffect == null)
             {
@@ -194,7 +287,8 @@ namespace FenUISharp
         /// <param name="center">In physical pixels</param>
         internal void SetTransformScale(Vector2 scale, Vector2 center)
         {
-            if (_isDisposed || RootVisual == null) return;
+            _transform = (scale, center);
+            if (_isDisposed || RootVisual == null || !HasDevice) return;
 
             if (_scaleTransform == null)
             {
@@ -211,7 +305,7 @@ namespace FenUISharp
 
         private void CreateCommandObjects()
         {
-            var dxcc = DirectCompositionContext.Instance;
+            var dxcc = _dxcc ?? throw new InvalidOperationException("The graphics device was lost.");
             _commandAllocator = dxcc.Device.CreateCommandAllocator(CommandListType.Direct);
             _commandList = dxcc.Device.CreateCommandList<ID3D12GraphicsCommandList>(
                 0, CommandListType.Direct, _commandAllocator, null
@@ -221,7 +315,7 @@ namespace FenUISharp
 
         private void InitFence()
         {
-            var dxcc = DirectCompositionContext.Instance;
+            var dxcc = _dxcc ?? throw new InvalidOperationException("The graphics device was lost.");
             _fence = dxcc.Device.CreateFence(0, FenceFlags.None);
             _fenceValue = 1;
             _fenceEvent = new AutoResetEvent(false);
@@ -280,7 +374,7 @@ namespace FenUISharp
 
         private void ResizeWithStretch(Vector2 size)
         {
-            if (_dcompDevice == null || RootVisual == null || !Window.Procedure._isSizeMoving) return;
+            if (_dcompDevice == null || RootVisual == null || !HasDevice || !Window.Procedure._isSizeMoving) return;
 
             int newWidth = (int)size.x;
             int newHeight = (int)size.y;
@@ -308,11 +402,26 @@ namespace FenUISharp
                 _width = newW;
                 _height = newH;
 
+                // The new size is used once the device is back
+                if (!HasDevice) return;
+
+                try { ResizeBuffers(); }
+                catch (Exception ex) when (!HasDevice)
+                {
+                    FLogger.Error($"The graphics device was lost while resizing: {ex.Message}");
+                }
+            }
+        }
+
+        private void ResizeBuffers()
+        {
+            lock (_resourceLock)
+            {
                 WaitForGpu();
 
                 FLogger.Log<WindowRenderResources>($"Resizing DX resources: {_width}, {_height}");
 
-                var dxcc = DirectCompositionContext.Instance;
+                var dxcc = _dxcc ?? throw new InvalidOperationException("The graphics device was lost.");
 
                 ReleaseBackBuffers();
                 DisposeRenderTarget();
@@ -345,7 +454,7 @@ namespace FenUISharp
         {
             lock (_resourceLock)
             {
-                if (!_resourcesNeedRecreation && _surface != null && SkiaDirectCompositionContext.IsDeviceValid())
+                if (!_resourcesNeedRecreation && _surface != null && HasDevice)
                     return;
 
                 _resourcesNeedRecreation = false;
@@ -355,13 +464,13 @@ namespace FenUISharp
 
         private void CreateTextureAndSurface()
         {
-            var dxcc = DirectCompositionContext.Instance;
+            var dxcc = _dxcc ?? throw new InvalidOperationException("The graphics device was lost.");
 
             FLogger.Log<WindowRenderResources>("Recreating skia surface...");
 
             try
             {
-                if (!SkiaDirectCompositionContext.IsDeviceValid())
+                if (!HasDevice)
                     return;
 
                 WaitForGpu();
@@ -435,23 +544,24 @@ namespace FenUISharp
 
         public void Draw()
         {
-            if (_deviceLost || _isDisposed) return;
+            if (_isDisposed) return;
 
             if (!Monitor.TryEnter(_resourceLock, 0))
                 return;
 
             try
             {
-                if (!SkiaDirectCompositionContext.IsDeviceValid() || _resourcesNeedRecreation)
+                if (!EnsureDevice()) return;
+
+                if (_resourcesNeedRecreation)
                 {
                     EnsureResourcesCreated();
                     if (_resourcesNeedRecreation)
                         return;
                 }
 
-                WaitForGpu();
-
-                if (_surface?.Canvas == null)
+                // If the GPU hangs, Windows is about to reset it. The window stays dirty, so it's tried again
+                if (!WaitForGpu() || _surface?.Canvas == null)
                     return;
 
                 var canvas = _surface.Canvas;
@@ -465,6 +575,13 @@ namespace FenUISharp
                 finally
                 {
                     canvas.Restore();
+                }
+
+                // Skia can't handle a lost device, it would crash the process
+                if (!HasDevice)
+                {
+                    Window.Redraw();
+                    return;
                 }
 
                 canvas.Flush();
@@ -515,7 +632,10 @@ namespace FenUISharp
             catch (Exception ex)
             {
                 FLogger.Error($"Exception in WindowRenderResources.Draw: {ex.Message}");
-                Window.LogicDispatcher.Invoke(() => Window.ExceptionHandler?.Invoke(ex));
+
+                // Without a device anything can fail, no matter what is being drawn
+                if (HasDevice)
+                    Window.LogicDispatcher.Invoke(() => Window.ExceptionHandler?.Invoke(ex));
                 Window.Redraw(); // The frame is incomplete, try again
             }
             finally
@@ -593,26 +713,32 @@ namespace FenUISharp
             }
         }
 
-        public void WaitForGpu()
+        /// <returns>False if the GPU didn't finish in time</returns>
+        public bool WaitForGpu()
         {
-            _commandQueue?.Signal(_fence, ++_fenceValue);
+            if (_commandQueue == null || _fence == null || _fenceEvent == null) return true;
+            _commandQueue.Signal(_fence, ++_fenceValue);
 
-            if (_fence?.CompletedValue < _fenceValue)
+            long timeout = Environment.TickCount64 + 1000;
+            while (_fence.CompletedValue < _fenceValue)
             {
-                _fence?.SetEventOnCompletion(_fenceValue, _fenceEvent);
-                if (!_fenceEvent?.WaitOne(TimeSpan.FromSeconds(1)) ?? false)
+                _fence.SetEventOnCompletion(_fenceValue, _fenceEvent);
+
+                // The event might still be set by an earlier wait that timed out
+                if (!_fenceEvent.WaitOne((int)Math.Max(0, timeout - Environment.TickCount64)))
                 {
-                    var reason = DirectCompositionContext.Instance.Device?.DeviceRemovedReason;
-                    FLogger.Error($"GPU TIMEOUT! DeviceRemovedReason: {reason}");
+                    FLogger.Error($"GPU TIMEOUT! DeviceRemovedReason: {_dxcc?.Device?.DeviceRemovedReason}");
+                    return false;
                 }
             }
+            return true;
         }
 
         public SKImage? CaptureWindowRegion(SKRect region, float quality)
         {
             lock (_resourceLock)
             {
-                if (_surface == null || grContext == null || !SkiaDirectCompositionContext.IsDeviceValid())
+                if (_surface == null || grContext == null || !HasDevice)
                     return null;
 
                 try
@@ -663,10 +789,10 @@ namespace FenUISharp
             if (_isDisposed)
                 throw new InvalidOperationException("CreateAdditional was called but devices were already disposed.");
 
-            if (grContext == null || !SkiaDirectCompositionContext.IsDeviceValid())
+            if (grContext == null || !HasDevice)
                 throw new InvalidOperationException("GRContext is not initialized or device is invalid.");
 
-            var dxcc = DirectCompositionContext.Instance;
+            var dxcc = _dxcc ?? throw new InvalidOperationException("The graphics device was lost.");
             var device = dxcc.Device;
             if (device == null)
                 throw new InvalidOperationException("D3D12 Device is null");
@@ -721,10 +847,13 @@ namespace FenUISharp
         {
             FLogger.Log<WindowRenderResources>("Disposing render target...");
 
-            _surface?.Canvas?.Flush();
-            _surface?.Flush();
-            grContext?.Flush();
-            grContext?.Submit(true);
+            if (HasDevice)
+            {
+                _surface?.Canvas?.Flush();
+                _surface?.Flush();
+                grContext?.Flush();
+                grContext?.Submit(true);
+            }
 
             _surface?.Dispose();
             _surface = null;
@@ -743,6 +872,98 @@ namespace FenUISharp
             if (!surface._disposed)
                 surface.Dispose();
             _additionalSurfaces?.Remove(surface);
+        }
+
+        /// <summary>
+        /// Releases everything that belongs to the device. Works with a lost or only partially used device too
+        /// </summary>
+        private void ReleaseDeviceResources()
+        {
+            // There's nothing left that Skia could use to clean up, so it must not even try
+            bool isLost = !HasDevice;
+            if (isLost) grContext?.AbandonContext(false);
+
+            // Notify all FAdditionalSurface objects to clean up their resources
+            OnDisposeAdditionals?.Invoke();
+            _additionalSurfaces.ToList().ForEach(x => x.Dispose());
+            _additionalSurfaces.Clear();
+
+            if (!isLost)
+            {
+                try { WaitForGpu(); } catch { }
+            }
+
+            try { DisposeRenderTarget(); }
+            catch { FLogger.Error("DisposeRenderTarget failed, continuing cleanup..."); }
+
+            try { ReleaseBackBuffers(); } catch { }
+
+            if (grContext != null)
+            {
+                try
+                {
+                    if (HasDevice)
+                    {
+                        grContext.Submit(true);
+                        grContext.PurgeUnlockedResources(false);
+                        grContext.AbandonContext(true);
+                    }
+                    else if (!isLost) grContext.AbandonContext(false);
+                }
+                catch (Exception ex) { FLogger.Error($"Failed to release GRContext resources: {ex.Message}"); }
+
+                try { grContext.Dispose(); }
+                catch { SkiaDirectCompositionContext.DisposeGrContextSafely(grContext, _backendContext); }
+                grContext = null;
+            }
+
+            try { _commandAllocator?.Dispose(); } catch { }
+            _commandAllocator = null;
+            try { _commandList?.Dispose(); } catch { }
+            _commandList = null;
+
+            try { _fenceEvent?.Set(); } catch { }
+            try { _fenceEvent?.Dispose(); } catch { }
+            _fenceEvent = null;
+            try { _fence?.Dispose(); } catch { }
+            _fence = null;
+
+            // Clear DComp references before disposal so the composition tree
+            // properly releases its references to child objects
+            try
+            {
+                if (DCompTarget != null)
+                    DCompTarget.SetRoot(null);
+                if (RootVisual != null)
+                    RootVisual.SetContent(null);
+                if (_dcompDevice != null)
+                    _dcompDevice.Commit();
+            }
+            catch { }
+
+            try { SwapChain?.Dispose(); } catch { }
+            SwapChain = null;
+
+            try { TempSwap?.Dispose(); } catch { }
+            TempSwap = null;
+
+            try { _opacityEffect?.Dispose(); } catch { }
+            _opacityEffect = null;
+            try { _scaleTransform?.Dispose(); } catch { }
+            _scaleTransform = null;
+            try { RootVisual?.Dispose(); } catch { }
+            RootVisual = null;
+            try { DCompTarget?.Dispose(); } catch { }
+            DCompTarget = null;
+
+            try { _dcompDevice?.Dispose(); } catch { }
+            _dcompDevice = null!;
+
+            try { _commandQueue?.Dispose(); } catch { }
+            _commandQueue = null;
+
+            try { _backendContext?.Dispose(); } catch { }
+            _backendContext = null;
         }
 
         private bool _isDisposed;
@@ -768,93 +989,9 @@ namespace FenUISharp
                 var wr = Window.RenderResources;
                 if (ReferenceEquals(wr, this)) Window.RenderResources = null!;
 
-                // Notify all FAdditionalSurface objects to clean up their resources
-                OnDisposeAdditionals?.Invoke();
-                _additionalSurfaces?.ToList().ForEach(x => x.Dispose());
-                _additionalSurfaces = null!;
-
+                ReleaseDevice();
                 OnDisposeAdditionals = null;
                 OnRebuildAdditionals = null;
-
-                if (SkiaDirectCompositionContext.IsDeviceValid())
-                {
-                    try { WaitForGpu(); } catch { }
-                }
-
-                try { DisposeRenderTarget(); }
-                catch { FLogger.Error("DisposeRenderTarget failed, continuing cleanup..."); }
-
-                try { ReleaseBackBuffers(); } catch { }
-
-                if (grContext != null)
-                {
-                    if (SkiaDirectCompositionContext.IsDeviceValid())
-                    {
-                        try
-                        {
-                            grContext.Submit(true);
-                            grContext.PurgeUnlockedResources(false);
-                            grContext.AbandonContext(true);
-                        }
-                        catch (Exception ex) { FLogger.Error($"Failed to release GRContext resources: {ex.Message}"); }
-
-                        try { grContext.Dispose(); }
-                        catch { SkiaDirectCompositionContext.DisposeGrContextSafely(grContext, _backendContext); }
-                    }
-                    else
-                    {
-                        SkiaDirectCompositionContext.DisposeGrContextSafely(grContext, _backendContext);
-                    }
-                    grContext = null;
-                }
-
-                try { _commandAllocator?.Dispose(); } catch { }
-                _commandAllocator = null;
-                try { _commandList?.Dispose(); } catch { }
-                _commandList = null;
-
-                try { _fenceEvent?.Set(); } catch { }
-                try { _fenceEvent?.Dispose(); } catch { }
-                _fenceEvent = null;
-                try { _fence?.Dispose(); } catch { }
-                _fence = null;
-
-                // Clear DComp references before disposal so the composition tree
-                // properly releases its references to child objects
-                try
-                {
-                    if (DCompTarget != null)
-                        DCompTarget.SetRoot(null);
-                    if (RootVisual != null)
-                        RootVisual.SetContent(null);
-                    if (_dcompDevice != null)
-                        _dcompDevice.Commit();
-                }
-                catch { }
-
-                try { SwapChain?.Dispose(); } catch { }
-                SwapChain = null;
-
-                try { TempSwap?.Dispose(); } catch { }
-                TempSwap = null;
-
-                try { _opacityEffect?.Dispose(); } catch { }
-                _opacityEffect = null;
-                try { _scaleTransform?.Dispose(); } catch { }
-                _scaleTransform = null;
-                try { RootVisual?.Dispose(); } catch { }
-                RootVisual = null;
-                try { DCompTarget?.Dispose(); } catch { }
-                DCompTarget = null;
-
-                try { _dcompDevice?.Dispose(); } catch { }
-                _dcompDevice = null!;
-
-                try { _commandQueue?.Dispose(); } catch { }
-                _commandQueue = null;
-
-                try { _backendContext?.Dispose(); } catch { }
-                _backendContext = null;
 
                 DrawAction = null;
 

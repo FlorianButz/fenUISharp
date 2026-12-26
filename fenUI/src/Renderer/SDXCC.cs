@@ -43,10 +43,7 @@ namespace FenUISharp
 
         public static bool IsDeviceValid()
         {
-            var dxcc = DirectCompositionContext.Instance;
-            if (dxcc.Device == null)
-                return false;
-            return dxcc.Device.DeviceRemovedReason == 0;
+            return DirectCompositionContext.Instance.IsDeviceValid();
         }
 
         public static void DisposeGrContextSafely(GRContext? grContext, GRD3DBackendContext? backendContext)

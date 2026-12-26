@@ -94,13 +94,28 @@ anim.OnComplete += () => {
 The `Spring` class provides physics-based spring animation for smooth, natural motion:
 
 ```csharp
-Spring spring = new(initialValue: new Vector2(0, 0), speed: 2f, springiness: 1f / 0.85f, damping: 0.1f);
+Spring spring = new(startValue: new Vector2(0, 0), speed: 2f, springy: 1f / 0.85f);
 
 // In update loop:
 Vector2 result = spring.Update(deltaTime, targetValue);
 ```
 
 Springs are used internally by `StackContentComponent` for smooth scroll physics.
+
+`DampedSpring` moves a single value. It behaves the same at every frame rate, exposes its velocity, and knows when it has arrived, so nothing has to be redrawn anymore:
+
+```csharp
+DampedSpring spring = new(0) { Target = 1 };
+
+// In update loop:
+if (!spring.IsAtRest)
+{
+    spring.Update(deltaTime, frequency: 2f, damping: 0.7f);
+    Invalidate(Invalidation.SurfaceDirty);
+}
+```
+
+A `damping` of 1 arrives without overshooting, lower values bounce. It is a struct, so don't store it in a `readonly` field.
 
 ## Easing Functions
 

@@ -188,6 +188,16 @@ namespace FenUISharp.AnimatedVectors
             Invalidate(Invalidation.SurfaceDirty);
         }
 
+        /// <summary>
+        /// Shows the state an animation ends with right away. Only makes sense for animations which don't reset their values
+        /// </summary>
+        public void SkipToAnimationEnd(string id)
+        {
+            currentAnimation?.StopAnimation();
+            currentAnimation = null;
+            FAVAnimator.ApplyEnd(this, currentAnimVector, id);
+        }
+
         public void PlayAnimation(string id, Action? onComplete = null)
         {
             if (!currentAnimVector.Animations.Any(x => x.id == id)) // No animation found in FAV, skip

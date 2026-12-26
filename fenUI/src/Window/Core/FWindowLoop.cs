@@ -87,6 +87,7 @@ namespace FenUISharp
                     if (IsShuttingDown()) break;
                 }
 
+                Window.RenderResources?.CheckDevice();
                 Window.Surface.RootViewPane?.OnEndFrame();
 
                 if (isActive || Window.LogicDispatcher.PendingCallsCount > 0 || Window.WindowDispatcher.PendingCallsCount > 0)

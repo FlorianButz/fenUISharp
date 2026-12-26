@@ -10,7 +10,13 @@ namespace FenUISharp.Objects
     {
         private FAdditionalSurface? _cachedSurface;
         private SKImageInfo? _cachedImageInfo;
-        private SKImage? _cachedSnapshot;
+
+        // Belongs to the surface, so it can't outlive it
+        private SKImage? _cachedSnapshot
+        {
+            get => _cachedSurface?.Snapshot;
+            set { if (_cachedSurface != null) _cachedSurface.Snapshot = value; }
+        }
 
         // The surface is still usable, but its content is outdated
         private bool _contentDirty;
@@ -31,7 +37,7 @@ namespace FenUISharp.Objects
 
         public bool TryGetSurface(out SKSurface surface)
         {
-            if (_cachedSurface == null) { surface = null; return false; }
+            if (_cachedSurface == null || !_cachedSurface.IsValid()) { surface = null!; return false; }
             surface = _cachedSurface.SkiaSurface;
             return true;
         }
@@ -221,7 +227,7 @@ namespace FenUISharp.Objects
 
         public SKImage? CaptureSurfaceRegion(SKRect region, float quality = 0.5f)
         {
-            if (_cachedSurface == null)
+            if (_cachedSurface == null || !_cachedSurface.IsValid())
                 return null;
 
             Compositor.Dump(_cachedSurface.SkiaSurface.Snapshot(), "buffer_surf_whole");

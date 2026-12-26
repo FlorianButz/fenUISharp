@@ -89,6 +89,12 @@ namespace FenUISharp
         internal bool _isFocused = false;
 
         private NOTIFYICONDATAA _trayIconData;
+        private string? _trayIconPath;
+
+        private string? _iconPath;
+        private string? _smallIconPath;
+        private IntPtr _bigIcon;
+        private IntPtr _smallIcon;
 
         public FWindowProperties(FWindow window)
         {
@@ -268,61 +274,97 @@ namespace FenUISharp
                 szTip = tooltip
             };
 
-            FLogger.Log<FWindowProperties>($"Turning image to pointer");
-
-            IntPtr hIcon = Win32APIs.LoadImage(
-                IntPtr.Zero,
-                iconPath,
-                1 /* IMAGE_ICON */,
-                0, 0,
-                0x00000010 /* LR_LOADFROMFILE */
-            );
+            _trayIconPath = iconPath;
+            IntPtr hIcon = LoadIcon(iconPath, SM_CXSMICON, GetTaskbarDpi());
             _trayIconData.hIcon = hIcon;
 
             FLogger.Log<FWindowProperties>($"Setting Shell Notify Icon to image with pointer {hIcon}");
             Win32APIs.Shell_NotifyIconA((uint)NIF.NIM_ADD, ref _trayIconData);
         }
 
+        /// <summary>
+        /// Sets the icon for the taskbar and the title bar. The file should contain several sizes, so each of them stays sharp
+        /// </summary>
+        /// <param name="smallIconPath">A separate icon for the title bar. Uses <paramref name="iconPath"/> if null</param>
         public void SetWindowIcon(string? iconPath, string? smallIconPath = null)
         {
+            _iconPath = iconPath;
+            _smallIconPath = smallIconPath ?? iconPath;
+
             if (iconPath == null)
-            {
                 FLogger.Log<FWindowProperties>($"Removing window icon for window {Window.hWnd}");
 
-                Win32APIs.SendMessage(Window.hWnd, 0x0080 /* WM_SETICON */, (IntPtr)1 /* ICON_BIG */, IntPtr.Zero);
-                Win32APIs.SendMessage(Window.hWnd, 0x0080 /* WM_SETICON */, (IntPtr)0 /* ICON_SMALL */, IntPtr.Zero);
-                return;
-            }
-
-            // Load icon from file
-            FLogger.Log<FWindowProperties>($"Loading big icon from file...");
-            IntPtr hIcon = Win32APIs.LoadImage(IntPtr.Zero, iconPath, 1 /* IMAGE_ICON */, 0, 0, 0x00000010 /* LR_LOADFROMFILE */);
-            IntPtr smallHIcon = hIcon; // Setting small icon to big icon by default
-
-            if (smallIconPath != null)
-            {
-                FLogger.Log<FWindowProperties>($"Loading small icon from file...");
-                smallHIcon = Win32APIs.LoadImage(IntPtr.Zero, smallIconPath, 1 /* IMAGE_ICON */, 0, 0, 0x00000010 /* LR_LOADFROMFILE */);
-            }
-
-            if (hIcon != IntPtr.Zero && smallHIcon != IntPtr.Zero)
-            {
-                // Set small and big icon
-                FLogger.Log<FWindowProperties>($"Setting big icon ({hIcon}) and small icon ({smallHIcon})...");
-                Win32APIs.SendMessage(Window.hWnd, 0x0080 /* WM_SETICON */, (IntPtr)1 /* ICON_BIG */, hIcon);
-                Win32APIs.SendMessage(Window.hWnd, 0x0080 /* WM_SETICON */, (IntPtr)0 /* ICON_SMALL */, smallHIcon);
-            }
-            else
-            {
+            if (!ApplyWindowIcon())
                 throw new Exception("Failed to load icon.");
+        }
+
+        private bool ApplyWindowIcon()
+        {
+            uint dpi = Win32APIs.GetDpiForWindow(Window.hWnd);
+            IntPtr big = _iconPath == null ? IntPtr.Zero : LoadIcon(_iconPath, SM_CXICON, dpi);
+            IntPtr small = _smallIconPath == null ? IntPtr.Zero : LoadIcon(_smallIconPath, SM_CXSMICON, dpi);
+
+            if ((_iconPath != null && big == IntPtr.Zero) || (_smallIconPath != null && small == IntPtr.Zero))
+            {
+                if (big != IntPtr.Zero) Win32APIs.DestroyIcon(big);
+                if (small != IntPtr.Zero) Win32APIs.DestroyIcon(small);
+                return false;
+            }
+
+            Win32APIs.SendMessage(Window.hWnd, 0x0080 /* WM_SETICON */, (IntPtr)1 /* ICON_BIG */, big);
+            Win32APIs.SendMessage(Window.hWnd, 0x0080 /* WM_SETICON */, (IntPtr)0 /* ICON_SMALL */, small);
+
+            DestroyWindowIcons();
+            (_bigIcon, _smallIcon) = (big, small);
+            return true;
+        }
+
+        /// <summary>
+        /// Loads the icons again in the size for the current DPI. Keeps the old ones if the files don't exist anymore
+        /// </summary>
+        internal void UpdateIconSizes()
+        {
+            if (_iconPath != null)
+                ApplyWindowIcon();
+
+            if (_trayIconPath != null && LoadIcon(_trayIconPath, SM_CXSMICON, GetTaskbarDpi()) is var icon && icon != IntPtr.Zero)
+            {
+                IntPtr oldIcon = _trayIconData.hIcon;
+                _trayIconData.hIcon = icon;
+                Win32APIs.Shell_NotifyIconA((uint)NIF.NIM_MODIFY, ref _trayIconData);
+                Win32APIs.DestroyIcon(oldIcon);
             }
         }
 
+        private const int SM_CXICON = 11;
+        private const int SM_CXSMICON = 49;
+
+        private static IntPtr LoadIcon(string path, int sizeMetric, uint dpi)
+        {
+            // Without an explicit size, Windows takes the first image of the file, no matter how small it is
+            int size = Win32APIs.GetSystemMetricsForDpi(sizeMetric, dpi);
+            return Win32APIs.LoadImage(IntPtr.Zero, path, 1 /* IMAGE_ICON */, size, size, 0x00000010 /* LR_LOADFROMFILE */);
+        }
+
+        // The tray is on the primary monitor, which always contains the point (0, 0)
+        private static uint GetTaskbarDpi() => (uint)MathF.Round(Objects.Menus.FMenuNative.GetMonitorMetrics(default).scale * 96f);
+
+        private void DestroyWindowIcons()
+        {
+            if (_bigIcon != IntPtr.Zero) Win32APIs.DestroyIcon(_bigIcon);
+            if (_smallIcon != IntPtr.Zero) Win32APIs.DestroyIcon(_smallIcon);
+            _bigIcon = _smallIcon = IntPtr.Zero;
+        }
 
         public void Dispose()
         {
             if (_trayIconData.hWnd != IntPtr.Zero)
+            {
                 Win32APIs.Shell_NotifyIconA((uint)NIF.NIM_DELETE, ref _trayIconData);
+                Win32APIs.DestroyIcon(_trayIconData.hIcon);
+            }
+
+            DestroyWindowIcons();
         }
 
         public void DisposeParent()

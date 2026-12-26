@@ -51,7 +51,7 @@ namespace FenUISharp.RuntimeEffects
             int downWidth = snap.Width / downscale;
             int downHeight = snap.Height / downscale;
 
-            if (_downscaledSurface == null || _cachedDownWidth != downWidth || _cachedDownHeight != downHeight)
+            if (_downscaledSurface == null || !_downscaledSurface.IsValid() || _cachedDownWidth != downWidth || _cachedDownHeight != downHeight)
             {
                 _downscaledSurface?.Dispose();
                 _downscaledSurface = null!;

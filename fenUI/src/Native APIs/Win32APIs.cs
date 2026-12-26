@@ -326,6 +326,12 @@ namespace FenUISharp.Native
         [DllImport("user32.dll")]
         internal static extern int GetSystemMetrics(int nIndex);
 
+        [DllImport("user32.dll")]
+        internal static extern int GetSystemMetricsForDpi(int nIndex, uint dpi);
+
+        [DllImport("user32.dll")]
+        internal static extern bool DestroyIcon(IntPtr hIcon);
+
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         internal static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFOEX lpmi);
 
@@ -504,7 +510,7 @@ namespace FenUISharp.Native
         [DllImport("user32.dll")]
         internal static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
 
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         internal static extern IntPtr LoadImage(IntPtr hInstance, string lpszName, uint uType, int cx, int cy, uint fuLoad);
 
         [DllImport("shell32.dll")]
@@ -730,6 +736,7 @@ namespace FenUISharp.Native
     public enum NIF : uint
     {
         NIM_ADD = 0x00000000,
+        NIM_MODIFY = 0x00000001,
         NIM_DELETE = 0x00000002,
         NIF_MESSAGE = 0x00000001,
         NIF_ICON = 0x00000002,

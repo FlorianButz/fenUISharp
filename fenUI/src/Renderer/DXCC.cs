@@ -24,9 +24,53 @@ namespace FenUISharp
             lock (_initLock)
             {
                 if (_instance != null) return;
-                _instance = new DirectCompositionContext(colorFormat, depthStencilFormat);
+                _instance = new DirectCompositionContext(colorFormat, depthStencilFormat, FenUI.debugEnabled, allowSoftware: true);
             }
         }
+
+        /// <summary>
+        /// Every window acquires the context as long as it uses the device. If the device was lost, e.g. because the graphics driver crashed
+        /// or got updated, this also creates a new one. There can only be one device for each graphics card in a process, so that isn't
+        /// possible until every window has released the lost one
+        /// </summary>
+        /// <returns>Null if there is no usable device at the moment. The driver might still be restarting</returns>
+        internal static DirectCompositionContext? TryAcquire()
+        {
+            lock (_initLock)
+            {
+                var context = Instance;
+                if (!context.IsDeviceValid())
+                {
+                    if (context._users > 0) return null;
+                    context.Dispose(keepAsInstance: true);
+
+                    // Any object that wasn't disposed still holds the lost device
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+
+                    try { context = new DirectCompositionContext(context.ColorFormat, Format.D32_Float, context._useDebugLayer, allowSoftware: false); }
+                    catch (Exception ex)
+                    {
+                        FLogger.Error($"The graphics device is not available yet: {ex.Message}");
+                        return null;
+                    }
+                    _instance = context;
+                }
+
+                context._users++;
+                return context;
+            }
+        }
+
+        internal void Release()
+        {
+            lock (_initLock)
+                if (--_users == 0 && !IsDeviceValid()) Dispose(keepAsInstance: true);
+        }
+
+        internal bool IsDeviceValid()
+            => !_disposed && Device != null && _d3d11Device != null
+                && Device.DeviceRemovedReason.Success && _d3d11Device.DeviceRemovedReason.Success;
 
         public IDXGIFactory2 Factory { get; private set; }
         public ID3D12Device Device { get; private set; }
@@ -40,17 +84,21 @@ namespace FenUISharp
         private IDXGIAdapter1? _cachedAdapter;
         private ID3D11Device? _d3d11Device;
         private ID3D11DeviceContext? _d3d11Context;
+        private readonly bool _useDebugLayer;
+        private int _users;
         private bool _disposed;
 
-        private DirectCompositionContext(Format colorFormat, Format depthStencilFormat)
+        private DirectCompositionContext(Format colorFormat, Format depthStencilFormat, bool useDebugLayer, bool allowSoftware)
         {
+            _useDebugLayer = useDebugLayer;
+
             try
             {
                 FLogger.Log<DirectCompositionContext>("Starting Global DirectCompositionContext initialization...");
 
                 ColorFormat = colorFormat;
 
-                if (FenUI.debugEnabled)
+                if (_useDebugLayer)
                 {
                     if (D3D12.D3D12GetDebugInterface<ID3D12Debug>(out var debug).Success)
                         debug?.EnableDebugLayer();
@@ -84,7 +132,7 @@ namespace FenUISharp
                     }
                 }
 
-                if (device == null)
+                if (device == null && allowSoftware)
                 {
                     FLogger.Log<DirectCompositionContext>("Hardware adapter failed, trying WARP software adapter...");
                     try
@@ -133,7 +181,7 @@ namespace FenUISharp
 
             var creationFlags = DeviceCreationFlags.BgraSupport;
 
-            if (FenUI.debugEnabled)
+            if (_useDebugLayer)
                 creationFlags |= DeviceCreationFlags.Debug;
 
             var featureLevels = new[] {
@@ -282,8 +330,11 @@ namespace FenUISharp
             }
         }
 
-        public void Dispose()
+        public void Dispose() => Dispose(keepAsInstance: false);
+
+        private void Dispose(bool keepAsInstance)
         {
+            if (!keepAsInstance && _instance == this) _instance = null;
             if (_disposed) return;
             _disposed = true;
 
@@ -307,7 +358,6 @@ namespace FenUISharp
                 Factory?.Dispose();
                 Factory = null!;
 
-                _instance = null;
                 FLogger.Log<DirectCompositionContext>("Global DirectCompositionContext disposed successfully");
             }
             catch (Exception ex)

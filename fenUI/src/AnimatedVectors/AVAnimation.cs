@@ -6,6 +6,10 @@ namespace FenUISharp.AnimatedVectors
         public bool UseObjectAnchor { get; init; } = false;
         public bool UseObjectSizeTranslation { get; init; } = false;
         public bool DontResetValues { get; init; } = false;
+        /// <summary>
+        /// Continues from the values the paths have right now, instead of the ones of the first keyframe
+        /// </summary>
+        public bool StartFromCurrent { get; init; } = false;
         public bool PerKeyframeEase { get; init; } = false;
         public float Duration { get; init; } = 1f;
         public float ExtendDuration { get; init; } = 0f;

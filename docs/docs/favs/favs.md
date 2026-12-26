@@ -54,6 +54,7 @@ FAV (FenUI Animatable Vector) is a file format for animated scalable vector grap
 | `duration` | Length in seconds |
 | `easing` | Easing type |
 | `dont-reset` | Keep values after animation ends |
+| `start-from-current` | Start with the current values instead of the ones of the first keyframe |
 | `use-object-anchor` | Use parent bounds for anchor |
 | `use-object-size-translation` | Use parent bounds for translation |
 | `per-keyframe-ease` | Ease between keyframes individually |
@@ -82,6 +83,25 @@ Place these inside `<keyframe>`:
 | `opacity` | Path opacity |
 | `blur-radius` | Blur amount |
 | `stroke-trace` | Animate stroke along path |
+
+## States
+
+An icon with different states, like a muted and an unmuted speaker, needs one animation for each of them. With both `dont-reset` and `start-from-current` it keeps the values of the last state and continues from there, even if the last animation is still running:
+
+```xml
+<animation affected-paths="1"
+           id="muted"
+           duration="0.3"
+           easing="ease-out"
+           dont-reset="true"
+           start-from-current="true">
+    <keyframe time="1">
+        <opacity value="0" />
+    </keyframe>
+</animation>
+```
+
+Every state should set the same attributes on the same paths. `FAVDisplay.PlayAnimation("muted")` animates to a state, `FAVDisplay.SkipToAnimationEnd("muted")` shows it right away.
 
 ## Animation Naming
 
