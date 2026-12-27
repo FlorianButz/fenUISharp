@@ -166,6 +166,7 @@ namespace FenUISharp.Behavior
         }
 
         private int? _fadeLayerSaveCount = null;
+        private bool _backdropLayerOpen;
 
         internal override float LayerSpread =>
             ContentBlur && StackBehavior == ContentStackBehavior.Scroll && _contentSize > _pageSize ? BlurSigma * 3 : 0;
@@ -223,7 +224,9 @@ namespace FenUISharp.Behavior
             if (finalFilter != null)
             {
                 using var masterPaint = new SKPaint { ImageFilter = finalFilter };
-                _fadeLayerSaveCount = canvas.SaveLayer(bounds, masterPaint);
+                _backdropLayerOpen = FContext.GetCurrentWindow().RenderResources?
+                    .BeginBackdropLayer(Owner, canvas, masterPaint, bounds, LayerSpread) ?? false;
+                if (!_backdropLayerOpen) _fadeLayerSaveCount = canvas.SaveLayer(bounds, masterPaint);
                 finalFilter.Dispose();
             }
         }
@@ -314,6 +317,13 @@ namespace FenUISharp.Behavior
 
         public void OnAfterRenderChildren(SKCanvas? canvas)
         {
+            if (_backdropLayerOpen)
+            {
+                _backdropLayerOpen = false;
+                FContext.GetCurrentWindow().RenderResources?.EndBackdropLayer();
+                return;
+            }
+
             if (canvas == null) return;
 
             if (StackBehavior != ContentStackBehavior.Scroll)

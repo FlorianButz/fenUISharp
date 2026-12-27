@@ -228,6 +228,23 @@ obj.Invalidate(UIObject.Invalidation.SurfaceDirty);
 obj.RecursiveInvalidate(UIObject.Invalidation.All); // Invalidate self and all children
 ```
 
+### Drawing What's Behind an Object
+
+To read the content below an object (e.g. for blur or glass), register the dependency once and capture the area while drawing:
+
+```csharp
+SetBackdropDependency(24); // Draw again if something changes within 24 points around the object
+
+public override void DrawToSurface(SKCanvas? canvas)
+{
+    var region = SKRectI.Ceiling(canvas.TotalMatrix.MapRect(area)); // In pixels
+    using var behind = FContext.GetCurrentWindow().RenderResources!.CaptureBackdrop(ref region);
+    // ...
+}
+```
+
+This also works inside of parents which are translucent, blurred or fading. The object sees the content of its parents, not only the window below them. `region` is reduced to the part inside of the window, and the image belongs to the caller.
+
 ## Parenting
 
 Objects form a parent-child tree via `SetParent()`:

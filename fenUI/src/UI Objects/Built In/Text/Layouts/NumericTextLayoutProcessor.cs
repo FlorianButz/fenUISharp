@@ -25,6 +25,12 @@ namespace FenUISharp.Objects.Text.Layout
 
         public int Trend { get; set; } = 0;
 
+        /// <summary>
+        /// The shortest time between two transitions. If the value changes more often the ones in between are skipped, otherwise
+        /// no digit would be there for long enough to be seen. The last value is always shown
+        /// </summary>
+        public float MinIntervalMs { get; init; } = 110f;
+
         public bool LowerQualityOnAnimate { get; init; } = false;
 
         // DEFAULT_TRANSITION.easing
@@ -71,7 +77,6 @@ namespace FenUISharp.Objects.Text.Layout
             public Pose From;
             public Pose To;
 
-            public double ShowsAt => Start + Delay;
             public double End => Start + Delay + Duration;
             public bool Finished(double now) => now >= End;
 
@@ -83,18 +88,41 @@ namespace FenUISharp.Objects.Text.Layout
             }
         }
 
+        /// <summary>
+        /// The way to the resting position, as a spring without any overshoot. If the target changes on the way it continues at
+        /// the same speed, so the text keeps moving even if the value never settles
+        /// </summary>
         private sealed class Slide
         {
-            public double Start;
-            public float Duration;
-            public float Offset;
+            private double start;
+            private float offset, velocity, duration;
 
-            public bool Finished(double now) => now >= Start + Duration;
+            // Less than a hundredth of the way is left after the duration
+            private float Omega => 6.6f / Math.Max(duration, 1);
+            public double End => start + duration * 1.5;
+            public bool Finished(double now) => offset == 0 && velocity == 0 || now >= End;
 
             public float At(double now)
             {
-                float t = Duration <= 0 ? 1 : (float)Math.Clamp((now - Start) / Duration, 0, 1);
-                return Offset * (1 - ShrinkEase(t));
+                if (Finished(now)) return 0;
+                float t = (float)Math.Max(now - start, 0);
+                return (offset + (velocity + Omega * offset) * t) * MathF.Exp(-Omega * t);
+            }
+
+            private float VelocityAt(double now)
+            {
+                if (Finished(now)) return 0;
+                float t = (float)Math.Max(now - start, 0);
+                return (velocity - Omega * (velocity + Omega * offset) * t) * MathF.Exp(-Omega * t);
+            }
+
+            /// <param name="from">Continues with the position and speed of this one</param>
+            /// <param name="distance">How far the resting position is away from the previous one</param>
+            public static Slide? Continue(Slide? from, double now, float distance, float duration)
+            {
+                var slide = new Slide { start = now, duration = duration, offset = (from?.At(now) ?? 0) - distance, velocity = from?.VelocityAt(now) ?? 0 };
+                bool isResting = Math.Abs(slide.offset) < 0.05f && Math.Abs(slide.velocity) * duration < 0.5f;
+                return isResting ? null : slide;
             }
         }
 
@@ -107,25 +135,19 @@ namespace FenUISharp.Objects.Text.Layout
         private sealed class Departure
         {
             public required Glyph Source;
-            public float BaseX;
+            public float X;
             public float Y;
             public required Roll Roll;
-            public double RideStart;
-            public float RideDuration;
-            public float RideOffset;
 
-            public float RideAt(double now)
-            {
-                if (RideOffset == 0) return 0;
-                float t = RideDuration <= 0 ? 1 : (float)Math.Clamp((now - RideStart) / RideDuration, 0, 1);
-                return RideOffset * ShrinkEase(t);
-            }
+            // It moves together with the text it was a part of
+            public Slide? Slide;
         }
 
         private readonly AnimatorComponent clockDriver;
 
         // Milliseconds of anim time, only advances while something is animating
         private double clock;
+        private double lastTransition = double.NegativeInfinity;
 
         private string? committed;
         private string committedText = "";
@@ -172,7 +194,11 @@ namespace FenUISharp.Objects.Text.Layout
             }
 
             if (labels != committed)
+            {
+                // The clock is running until the last transition is over, so this is called again
+                if (clock - lastTransition < MinIntervalMs && clockDriver.IsRunning) return Compose(targets, model);
                 BeginTransition(layout, labels, model);
+            }
             else if (layout.Count == slots.Count)
                 targets = layout;
 
@@ -195,8 +221,10 @@ namespace FenUISharp.Objects.Text.Layout
             float duration = DurationMs;
             float[] spring = Spring;
 
-            // Where the value stands now, mid-slide included
-            float VisualX(int i) => targets[i].Position.X + (slots[i].Slide?.At(now) ?? 0);
+            // 1 if the last transition is over, less if this one interrupts it
+            float calm = (float)Math.Clamp((now - lastTransition) / Math.Max(duration, 1), 0, 1);
+            lastTransition = now;
+
             float LeftOf(Glyph g) => g.Position.X - g.Size.Width / 2;
             bool SameLine(Glyph a, Glyph b) => Math.Abs(a.Position.Y - b.Position.Y) < Math.Max(a.Size.Height, 1) * 0.5f;
 
@@ -210,16 +238,18 @@ namespace FenUISharp.Objects.Text.Layout
             var (prefixCount, suffixCount, oldSuffix, midEnd) = Diff(prev, labels, anchor);
             int trend = Trend != 0 ? Math.Sign(Trend) : TrendOf(committedText, model.Text);
 
+            // How far the resting place of the text moves. Whatever is still on its way is part of the slides
             float shift = 0;
+            Slide? edgeSlide = null;
             if (targets.Count > 0 && layout.Count > 0 && SameLine(targets[0], layout[0]))
             {
-                float oldEdge = LeftOf(targets[0]) + (slots[0].Slide?.At(now) ?? 0);
-                shift = LeftOf(layout[0]) - oldEdge;
-                if (Math.Abs(shift) < 0.5f) shift = 0;
+                shift = LeftOf(layout[0]) - LeftOf(targets[0]);
+                edgeSlide = slots[0].Slide;
             }
 
-            // Depart: the changed middle and the dropped tail of the old value
-            float exitMs = duration / 2;
+            // Depart: the changed middle and the dropped tail of the old value. If values follow each other quickly the old glyphs
+            // take their time, because the new ones can't be seen yet
+            float exitMs = duration * (0.8f - 0.3f * calm);
             int freshExits = 0;
 
             void Depart(int i)
@@ -233,8 +263,9 @@ namespace FenUISharp.Objects.Text.Layout
                 departures.Add(new Departure
                 {
                     Source = g,
-                    BaseX = VisualX(i),
+                    X = g.Position.X,
                     Y = g.Position.Y,
+                    Slide = slots[i].Slide,
                     Roll = new Roll
                     {
                         Start = now,
@@ -247,38 +278,26 @@ namespace FenUISharp.Objects.Text.Layout
                 freshExits++;
             }
 
-            int departuresBefore = departures.Count;
             for (int i = prefixCount; i < oldSuffix; i++) Depart(i);
             for (int i = oldSuffix + suffixCount; i < prev.Length; i++) Depart(i);
 
-            for (int k = 0; k < departures.Count; k++)
+            foreach (var d in departures)
             {
-                var d = departures[k];
-                if (k < departuresBefore) d.BaseX += d.RideAt(now);
-                d.RideStart = now;
-                d.RideDuration = duration;
-                d.RideOffset = shift;
+                d.X += shift;
+                d.Slide = Slide.Continue(d.Slide, now, shift, duration);
             }
 
             var newSlots = new Slot[labels.Length];
-            float total = duration;
+            for (int i = 0; i < prefixCount; i++) newSlots[i] = Keep(i, i);
+            for (int i = 0; i < suffixCount; i++) newSlots[midEnd + i] = Keep(oldSuffix + i, midEnd + i);
 
-            float prefixDx = 0;
-            if (prefixCount > 0 && SameLine(targets[0], layout[0]))
-                prefixDx = VisualX(0) - layout[0].Position.X;
-            for (int i = 0; i < prefixCount; i++)
-                newSlots[i] = Keep(slots[i], prefixDx);
-
-            float suffixDx = 0;
-            if (suffixCount > 0 && SameLine(targets[oldSuffix], layout[midEnd]))
-                suffixDx = VisualX(oldSuffix) - layout[midEnd].Position.X;
-            for (int i = 0; i < suffixCount; i++)
-                newSlots[midEnd + i] = Keep(slots[oldSuffix + i], suffixDx);
-
-            Slot Keep(Slot old, float dx)
+            Slot Keep(int from, int to)
             {
-                old.Slide = Math.Abs(dx) >= 0.5f ? new Slide { Start = now, Duration = total, Offset = dx } : null;
-                return old;
+                var slot = slots[from];
+                slot.Slide = SameLine(targets[from], layout[to])
+                    ? Slide.Continue(slot.Slide, now, layout[to].Position.X - targets[from].Position.X, duration)
+                    : null;
+                return slot;
             }
 
             // Arrive: staggered from the value's start, after the departures have cleared
@@ -300,24 +319,19 @@ namespace FenUISharp.Objects.Text.Layout
             float handOff = freshExits == 0 ? 0 : Math.Max(0,
                 CrossingFraction(spring, 0.9f) * exitMs - CrossingFraction(spring, 0.1f) * duration);
 
-            float pending = 0;
-            foreach (var s in newSlots)
-                if (s?.Roll != null && s.Roll.ShowsAt > now)
-                    pending = Math.Max(pending, (float)(s.Roll.ShowsAt - now));
-
-            float wait = Math.Max(handOff, pending);
+            // There is no time to wait for anything if the next value is already on its way
+            step *= calm * calm;
+            handOff *= calm * calm;
 
             foreach (int i in enters)
             {
                 var g = layout[i];
-                var slot = new Slot();
-                if (shift != 0)
-                    slot.Slide = new Slide { Start = now, Duration = total, Offset = -shift };
+                var slot = new Slot { Slide = Slide.Continue(edgeSlide, now, shift, duration) };
 
                 if (!char.IsWhiteSpace(g.Character))
                 {
                     float offset = Math.Abs(LeftOf(g) - edge);
-                    float delay = step * Math.Clamp(offset - lo, 0, reach) / reach + wait;
+                    float delay = step * Math.Clamp(offset - lo, 0, reach) / reach + handOff;
                     slot.Roll = new Roll
                     {
                         Start = now,
@@ -341,10 +355,9 @@ namespace FenUISharp.Objects.Text.Layout
             foreach (var s in slots)
             {
                 if (s.Roll != null) end = Math.Max(end, s.Roll.End);
-                if (s.Slide != null) end = Math.Max(end, s.Slide.Start + s.Slide.Duration);
+                if (s.Slide != null) end = Math.Max(end, s.Slide.End);
             }
-            foreach (var d in departures)
-                end = Math.Max(end, Math.Max(d.Roll.End, d.RideStart + d.RideDuration));
+            foreach (var d in departures) end = Math.Max(end, d.Roll.End);
 
             clockDriver.Duration = (float)((end - now) / 1000.0) + 0.05f;
             clockDriver.Restart();
@@ -389,7 +402,7 @@ namespace FenUISharp.Objects.Text.Layout
 
             // Departing ink sits above the value, as in Scritto.
             foreach (var d in departures)
-                result.Add(Posed(d.Source, d.BaseX + d.RideAt(now), d.Y, d.Roll.At(now, spring), model));
+                result.Add(Posed(d.Source, d.X + (d.Slide?.At(now) ?? 0), d.Y, d.Roll.At(now, spring), model));
 
             return result;
         }
@@ -567,34 +580,6 @@ namespace FenUISharp.Objects.Text.Layout
                 }
             }
             return 1;
-        }
-
-        // SHRINK_EASING: cubic-bezier(0.65, 0, 0.35, 1)
-        private static readonly Func<float, float> ShrinkEase = CubicBezier(0.65f, 0f, 0.35f, 1f);
-
-        private static Func<float, float> CubicBezier(float x1, float y1, float x2, float y2)
-        {
-            float cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
-            float cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
-            float XAt(float t) => ((ax * t + bx) * t + cx) * t;
-            float SlopeAt(float t) => (3 * ax * t + 2 * bx) * t + cx;
-
-            return x =>
-            {
-                if (x <= 0) return 0;
-                if (x >= 1) return 1;
-                float t = x;
-                for (int i = 0; i < 8; i++)
-                {
-                    float off = XAt(t) - x;
-                    if (Math.Abs(off) < 1e-5f) break;
-                    float slope = SlopeAt(t);
-                    if (Math.Abs(slope) < 1e-6f) break;
-                    t -= off / slope;
-                }
-                t = Math.Clamp(t, 0, 1);
-                return ((ay * t + by) * t + cy) * t;
-            };
         }
     }
 }

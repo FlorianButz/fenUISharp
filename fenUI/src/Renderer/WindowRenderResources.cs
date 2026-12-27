@@ -574,6 +574,7 @@ namespace FenUISharp
                 }
                 finally
                 {
+                    ClearBackdropLayers(); // Only if drawing was interrupted
                     canvas.Restore();
                 }
 
@@ -734,6 +735,118 @@ namespace FenUISharp
             return true;
         }
 
+        #region Backdrop layers
+
+        private sealed record BackdropLayer(SKSurface Surface, SKRectI Region, SKPointI Origin, SKCanvas Parent, SKPaint Paint, SKRect? Bounds);
+        private readonly List<BackdropLayer> _backdropLayers = new();
+
+        /// <summary>
+        /// The canvas everything has to be drawn to while a backdrop layer is open
+        /// </summary>
+        internal SKCanvas? BackdropLayerCanvas => _backdropLayers.Count > 0 ? _backdropLayers[^1].Surface.Canvas : null;
+        internal int BackdropLayerCount => _backdropLayers.Count;
+
+        /// <summary>
+        /// Replaces SKCanvas.SaveLayer for objects containing glass or blur. The content of a normal layer can't be read before it
+        /// is finished, so those would only see what is behind the whole layer. This one is a surface, which can be read at any time
+        /// </summary>
+        /// <param name="bounds">In the coordinates of the canvas. Only what's inside is visible</param>
+        /// <param name="spread">How far the paint smears the content, in the coordinates of the canvas</param>
+        /// <returns>False if a normal layer has to be used</returns>
+        internal bool BeginBackdropLayer(UIObject owner, SKCanvas canvas, SKPaint paint, SKRect? bounds = null, float spread = 0)
+        {
+            if (grContext == null || !HasDevice || !owner.HasBackdropDescendants()) return false;
+
+            int reach = (int)MathF.Ceiling(spread * canvas.TotalMatrix.MapRadius(1));
+            var region = canvas.DeviceClipBounds;
+            region.Inflate(reach, reach);
+
+            var parentOrigin = _backdropLayers.Count > 0 ? _backdropLayers[^1].Origin : new SKPointI();
+            region = SKRectI.Intersect(region, SKRectI.Create(-parentOrigin.X, -parentOrigin.Y, _width, _height));
+            if (region.Width <= 0 || region.Height <= 0) return false;
+
+            var surface = SKSurface.Create(grContext, true, new SKImageInfo(region.Width, region.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
+            if (surface == null) return false;
+
+            surface.Canvas.Clear(SKColors.Transparent);
+            surface.Canvas.SetMatrix(SKMatrix.Concat(SKMatrix.CreateTranslation(-region.Left, -region.Top), canvas.TotalMatrix));
+
+            _backdropLayers.Add(new(surface, region, new(parentOrigin.X + region.Left, parentOrigin.Y + region.Top), canvas, paint.Clone(), bounds));
+            return true;
+        }
+
+        internal void EndBackdropLayer()
+        {
+            if (_backdropLayers.Count == 0) return;
+            var layer = _backdropLayers[^1];
+            _backdropLayers.RemoveAt(_backdropLayers.Count - 1);
+
+            using var surface = layer.Surface;
+            using var paint = layer.Paint;
+            using var image = surface.Snapshot();
+
+            // The effects of the paint use the matrix at the time the layer is created
+            int save = layer.Bounds is SKRect bounds ? layer.Parent.SaveLayer(bounds, paint) : layer.Parent.SaveLayer(paint);
+            layer.Parent.SetMatrix(SKMatrix.Identity);
+            layer.Parent.DrawImage(image, layer.Region.Left, layer.Region.Top);
+            layer.Parent.RestoreToCount(save);
+        }
+
+        private void ClearBackdropLayers()
+        {
+            foreach (var layer in _backdropLayers)
+            {
+                layer.Paint.Dispose();
+                layer.Surface.Dispose();
+            }
+            _backdropLayers.Clear();
+        }
+
+        /// <summary>
+        /// Returns what has been drawn below an object so far, including the content of parents which are translucent, blurred or fading.
+        /// Stays on the GPU and only copies the requested area. Use it together with <see cref="UIObject.SetBackdropDependency"/>
+        /// while drawing, there is no usable content at any other time
+        /// </summary>
+        /// <param name="region">In pixels of the canvas the object is drawn to. Is reduced to the part that is inside of the window</param>
+        public SKImage? CaptureBackdrop(ref SKRectI region)
+        {
+            lock (_resourceLock)
+            {
+                if (_surface == null || grContext == null || !HasDevice) return null;
+
+                var origin = _backdropLayers.Count > 0 ? _backdropLayers[^1].Origin : new SKPointI();
+                region = SKRectI.Intersect(region, SKRectI.Create(-origin.X, -origin.Y, _width, _height));
+                if (region.Width <= 0 || region.Height <= 0) return null;
+
+                var area = region;
+                area.Offset(origin);
+                if (_backdropLayers.Count == 0) return _surface.Snapshot(area);
+
+                using var target = SKSurface.Create(grContext, true, new SKImageInfo(area.Width, area.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
+                if (target == null) return null;
+
+                target.Canvas.Clear(SKColors.Transparent);
+                using (var window = _surface.Snapshot(area)) target.Canvas.DrawImage(window, 0, 0);
+                DrawBackdropLayers(target.Canvas, area);
+                return target.Snapshot();
+            }
+        }
+
+        // The canvas has to be in pixels, starting at the top left corner of the area
+        private void DrawBackdropLayers(SKCanvas canvas, SKRectI area)
+        {
+            foreach (var layer in _backdropLayers)
+            {
+                var part = SKRectI.Intersect(area, SKRectI.Create(layer.Origin.X, layer.Origin.Y, layer.Region.Width, layer.Region.Height));
+                if (part.Width <= 0 || part.Height <= 0) continue;
+
+                using var image = layer.Surface.Snapshot(SKRectI.Create(part.Left - layer.Origin.X, part.Top - layer.Origin.Y, part.Width, part.Height));
+                canvas.DrawImage(image, part.Left - area.Left, part.Top - area.Top);
+            }
+        }
+
+        #endregion
+
         public SKImage? CaptureWindowRegion(SKRect region, float quality)
         {
             lock (_resourceLock)
@@ -765,6 +878,12 @@ namespace FenUISharp
                     target.Canvas.Clear(SKColors.Transparent);
                     target.Canvas.DrawImage(snapshot, SKRect.Create(src.Left, src.Top, src.Width, src.Height), SKRect.Create(0, 0, w, h),
                         SkiaDirectCompositionContext.SamplingOptions, null);
+
+                    if (_backdropLayers.Count > 0)
+                    {
+                        target.Canvas.Scale((float)w / src.Width, (float)h / src.Height);
+                        DrawBackdropLayers(target.Canvas, src);
+                    }
 
                     return target.Snapshot();
                 }

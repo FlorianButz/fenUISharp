@@ -64,6 +64,16 @@ namespace FenUISharp.Objects
         private Vector2? thisFrameVisibleSize;
         private Vector2? lastVisibleSize;
 
+        /// <summary>
+        /// A new size counts immediately, but the notification about it only arrives with the next update
+        /// </summary>
+        internal bool HasNewSize()
+        {
+            if (Owner == null || thisFrameVisibleSize == null) return false;
+            var size = Owner.Layout.ApplyLayoutToSize(Size.CachedValue);
+            return size.x != thisFrameVisibleSize.Value.x || size.y != thisFrameVisibleSize.Value.y;
+        }
+
         public void UpdateTransform()
         {
             var matrix = SKMatrix.CreateIdentity();

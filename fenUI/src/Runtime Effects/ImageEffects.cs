@@ -78,6 +78,7 @@ namespace FenUISharp.Behavior.RuntimeEffects
         private bool _valuesChanged = true;
         private bool _usedLayer;
         private int? _savedLayer;
+        private bool _backdropLayerOpen;
         private int? _savedLayerSelf;
         private SKPaint? _filterPaint;
         private SKPaint? _filterPaintSelf;
@@ -125,13 +126,18 @@ namespace FenUISharp.Behavior.RuntimeEffects
                 {
                     if (data == null || !AreEffectsApplied() || !capturedOwner.HasVisibleChildren()) return;
                     SKCanvas beforeDraw = (SKCanvas)data;
-                    _savedLayer = beforeDraw.SaveLayer(_filterPaint);
+                    _backdropLayerOpen = FContext.GetCurrentWindow().RenderResources?
+                        .BeginBackdropLayer(capturedOwner, beforeDraw, _filterPaint!, spread: LayerSpread) ?? false;
+                    if (!_backdropLayerOpen) _savedLayer = beforeDraw.SaveLayer(_filterPaint);
                     break;
                 }
                 case BehaviorEventType.AfterSurfaceDraw:
                 {
                     if (data == null || !AreEffectsApplied() || !capturedOwner.HasVisibleChildren()) return;
                     SKCanvas afterDraw = (SKCanvas)data;
+                    if (_backdropLayerOpen)
+                        FContext.GetCurrentWindow().RenderResources?.EndBackdropLayer();
+                    _backdropLayerOpen = false;
                     if (_savedLayer != null)
                         afterDraw.RestoreToCount(_savedLayer.Value);
                     _savedLayer = null;

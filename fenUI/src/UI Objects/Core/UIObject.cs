@@ -46,6 +46,13 @@ namespace FenUISharp.Objects
             }
         }
 
+        internal bool HasBackdropDescendants()
+        {
+            foreach (var child in Children)
+                if (child.DependsOnBackdrop || child.HasBackdropDescendants()) return true;
+            return false;
+        }
+
         /// <summary>
         /// If children are cut off at the bounds of this object
         /// </summary>
@@ -477,8 +484,9 @@ namespace FenUISharp.Objects
                 // Make sure to only use the snapshot route if necessary
                 ObjectSurface.UseSnapshotBlit = !GlobalSurfaceBlitFallback;
 
+                // The shape uses a new size right away, so the position has to fit it in the same frame
                 if (InvalidationState.HasFlag(Invalidation.TransformDirty) ||
-                    InvalidationState.HasFlag(Invalidation.LayoutDirty))
+                    InvalidationState.HasFlag(Invalidation.LayoutDirty) || Transform.HasNewSize())
                 {
                     lateTransformUpdate = true;
                     ClearInvalidation(Invalidation.TransformDirty);
@@ -543,7 +551,7 @@ namespace FenUISharp.Objects
             {
                 lateLayoutUpdate = false;
 
-                if (lateTransformUpdate)
+                if (lateTransformUpdate || Transform.HasNewSize())
                 {
                     lateTransformUpdate = false;
                     WindowRedrawThisObject = true;
@@ -635,10 +643,17 @@ namespace FenUISharp.Objects
         {
             if (IsDisposed || !HasVisibleChildren() || canvas == null) return;
             
+            var resources = FContext.GetCurrentWindow().RenderResources;
+            int layerCount = resources?.BackdropLayerCount ?? 0;
+
             object layoutInstruction = (TargetCanvas: canvas, RenderChildren: true);
             DispatchBehaviorEvent(BehaviorEventType.BeforeDrawChildren, out layoutInstruction, layoutInstruction);
             
             var choice = ((SKCanvas TargetCanvas, bool RenderChildren))layoutInstruction;
+
+            // A behavior opened a layer for the children
+            if (resources != null && resources.BackdropLayerCount > layerCount)
+                choice.TargetCanvas = resources.BackdropLayerCanvas!;
 
             if (choice.RenderChildren)
             {
@@ -708,7 +723,15 @@ namespace FenUISharp.Objects
                 foreach (var backdrop in Backdrops) backdrop.Draw(canvas);
 
             int? save = canvas?.Save();
+            var target = canvas;
+            var resources = FContext.GetCurrentWindow().RenderResources;
+            int layerCount = resources?.BackdropLayerCount ?? 0;
+
             DispatchBehaviorEvent(BehaviorEventType.BeforeSurfaceDraw, canvas);
+
+            // The image effects opened a layer for this object
+            if (resources != null && resources.BackdropLayerCount > layerCount)
+                canvas = resources.BackdropLayerCanvas;
 
             canvas?.Concat(Transform.DrawMatrix);
 
@@ -728,8 +751,8 @@ namespace FenUISharp.Objects
                 canvas?.DrawRect(Shape.SurfaceDrawRect, debugPaint);
             }
 
-            DispatchBehaviorEvent(BehaviorEventType.AfterSurfaceDraw, canvas);
-            if (save != null) canvas?.RestoreToCount(save.Value);
+            DispatchBehaviorEvent(BehaviorEventType.AfterSurfaceDraw, target);
+            if (save != null) target?.RestoreToCount(save.Value);
         }
 
         private BehaviorComponent[]? _behaviorSnapshot;

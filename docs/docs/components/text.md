@@ -236,6 +236,8 @@ Per-character sine-wave position and rotation animation. Characters oscillate ve
 #### NumericTextLayoutProcessor
 Designed for numeric displays. Characters slide vertically when the number changes, with old digits sliding out and new digits sliding in.
 
+The value can change at any time, even in every frame. A new transition continues where the last one was interrupted. `MinIntervalMs` (110 by default) is the shortest time between two of them: values in between are skipped so every digit can be seen, but the last one is always shown.
+
 #### TypewriterLayoutProcessor
 Reveals text one character at a time with a typewriter effect. Characters fade or slide in sequentially.
 
